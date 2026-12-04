@@ -110,6 +110,14 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             speaker.say(spoken)
             if speaker.engine is None:
                 put("status", "Speech output unavailable; showing replies as text")
+        local = None
+        if os.environ.get("JARVIS_STT", "").lower() == "local":
+            put("status", "LOADING LOCAL WHISPER")
+            from local_stt import Transcriber, recognize_audio
+            local = Transcriber(model=os.environ.get("JARVIS_WHISPER_MODEL", "base"),
+                                device="cpu", compute_type="int8",
+                                language=language.split("-")[0],
+                                hints="Jarvis, YouTube, Chrome, VS Code, WhatsApp, Python")
         recognizer = sr.Recognizer()
         recognizer.operation_timeout = 10
         apps = {name: ("web", url) for name, url in web_apps.items()}
@@ -130,7 +138,12 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 break
             put("status", "PROCESSING")
             try:
-                words = recognizer.recognize_google(audio, language=language)
+                if local is not None:
+                    words = recognize_audio(local, audio)
+                    if not words:
+                        continue
+                else:
+                    words = recognizer.recognize_google(audio, language=language)
             except sr.UnknownValueError:
                 say(p[2], display[2])
                 continue
