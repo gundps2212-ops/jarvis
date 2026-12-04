@@ -130,11 +130,21 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
         with sr.Microphone() as source:
             recognizer.adjust_for_ambient_noise(source, duration=0.7)
         spoken_answers = queue.Queue()
+        planned_actions = queue.Queue()
+        pending_plan = None
+        plan_waiting = False
         pending_search = False
         last_google_query = None
         pending_category = 'all'
-        def submit_ai(prompt):
-            if brain.submit(prompt, speaker.language, events, stop, spoken_answers):
+        def submit_ai(prompt, plan=False):
+            nonlocal plan_waiting
+            if plan and plan_waiting:
+                put("task", "An AI action or answer is already being prepared.")
+                return
+            planner = (planned_actions, list(apps)) if plan else None
+            if brain.submit(prompt, speaker.language, events, stop, spoken_answers, planner):
+                if plan:
+                    plan_waiting = True
                 put("task", "AI request submitted. You can keep giving commands.")
                 say("I am working on your question." if speaker.language == "en-IN" else p[4])
             else:
@@ -143,7 +153,18 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
         while not stop.is_set():
             try:
                 response = spoken_answers.get_nowait()
+                plan_waiting = False
                 say(response)
+            except queue.Empty:
+                pass
+            try:
+                proposed = planned_actions.get_nowait()
+                plan_waiting = False
+                pending_plan = proposed
+                action, target = proposed
+                question = {"en-IN": "Should I", "mr-IN": "मी हे करू का", "hi-IN": "क्या मैं यह करूँ"}[speaker.language]
+                say(question + " " + action + " " + target + "?",
+                    "Confirm: " + action + " " + target + " — yes or no")
             except queue.Empty:
                 pass
             put("status", "LISTENING")
@@ -172,6 +193,36 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 break
             put("heard", words)
             normalized = words.casefold().strip(" .,!।?")
+            if pending_plan:
+                action, target = pending_plan
+                pending_plan = None
+                if clean(words) in ("yes", "yes do it", "confirm", "हो", "हो कर", "हां", "हाँ", "हा", "येस", "करो", "हां करो"):
+                    if stop.is_set():
+                        break
+                    if action == "open":
+                        if target.casefold() == "youtube":
+                            browser.submit("open", "https://www.youtube.com/", events, stop)
+                        else:
+                            try:
+                                launch(*apps[target])
+                                say(p[4], display[4])
+                            except (OSError, RuntimeError, ValueError):
+                                say(p[5], display[5])
+                        continue
+                    if action == "search":
+                        words = "search Google for " + target
+                    elif action == "play":
+                        if not browser.submit("play", target, events, stop):
+                            put("task", "Browser task queue is full.")
+                        continue
+                    elif action == "control":
+                        words = target
+                    normalized = clean(words)
+                elif clean(words) in ("no", "cancel", "नको", "नाही", "नहीं", "नो", "रद्द कर"):
+                    say(p[4], display[4])
+                    continue
+                else:
+                    put("task", "Previous proposed action cancelled.")
             command = parse_command(words, require_wake=False)
             if normalized in ("stop", "pause", "bye", "बंद कर", "थांब", "बस", "रुको"):
                 command = ("stop", "")
@@ -193,7 +244,8 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 else:
                     try:
                         if not stop.is_set():
-                            launch("web", google_url(last_google_query, category))
+                            if not browser.submit("google", google_url(last_google_query, category), events, stop):
+                                raise RuntimeError("Browser task queue is full")
                             put("task", "Google " + category + ": " + last_google_query)
                             say(p[4], display[4])
                     except (OSError, RuntimeError):
@@ -213,7 +265,8 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 else:
                     try:
                         if not stop.is_set():
-                            launch("web", google_url(search, selected_category))
+                            if not browser.submit("google", google_url(search, selected_category), events, stop):
+                                raise RuntimeError("Browser task queue is full")
                             last_google_query = search
                             put("task", "Google search: " + search)
                             say(p[4] + " " + p[1], display[4] + " " + search + ". " + display[1])
@@ -254,7 +307,7 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             if command and command[0] == "open":
                 name = resolve_app(command[1], apps)
                 if not name:
-                    say(p[3], display[3])
+                    submit_ai(words, plan=True)
                     continue
                 try:
                     if stop.is_set():
@@ -280,8 +333,8 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 say(SMALL_REPLIES[speaker.language][intent] + " " + p[1],
                     SMALL_REPLIES[language][intent] + " " + display[1])
             else:
-                # Unknown natural-language requests go to the AI as text only.
-                submit_ai(words)
+                # Ollama can answer or propose an allowlisted action; confirmation is required.
+                submit_ai(words, plan=True)
     except Exception as exc:
         put("reply", f"Microphone or setup error: {exc}. Check setup and press Resume.")
     finally:
