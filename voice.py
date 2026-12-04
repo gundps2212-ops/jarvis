@@ -10,7 +10,7 @@ ALIASES = {
     "गुगल": "google", "क्रोम": "chrome", "एक्सेल": "excel",
     "वर्ड": "word", "कॅल्क्युलेटर": "calculator", "कैलकुलेटर": "calculator",
     "नोटपॅड": "notepad", "वी एस कोड": "vs code", "व्ही एस कोड": "vs code",
-    "vs code": "visual studio code", "स्पॉटिफाय": "spotify",
+    "vs code": "visual studio code", "वीएस कोड": "visual studio code", "स्पॉटिफाय": "spotify",
     "फाइल एक्सप्लोरर": "file explorer", "चॅट जीपीटी": "chatgpt",
     "गिटहब": "github", "पॉवरपॉइंट": "powerpoint",
 }
@@ -30,7 +30,7 @@ def parse_command(transcript, require_wake=True):
     # Explicit positive launch requests only; no shell commands or arbitrary URLs.
     match = re.fullmatch(r"(?:open|launch|start)\s+(.+)", s)
     if not match:
-        match = re.fullmatch(r"(.+?)\s+(?:ओपन कर|ओपन करा|चालू कर|उघड|उघडा|खोलो|खोल दो|ओपन करो|चालू करो)", s)
+        match = re.fullmatch(r"(.+?)\s+(?:ओपन कर|ओपन करा|चालू कर|चालू करा|उघड|उघडा|खोलो|खोल दो|ओपन करो|चालू करो|open kar|open kara|chalu kar|ughad|open karo)", s)
     if not match:
         return None
     name = match.group(1).strip()
@@ -47,6 +47,14 @@ def resolve_app(name, app_names):
     exact = [n for n in names if n.casefold() == name.casefold()]
     if len(exact) == 1:
         return exact[0]
+    preferred = {"chrome": "google chrome", "vs code": "visual studio code",
+                 "word": "microsoft word", "excel": "microsoft excel",
+                 "powerpoint": "microsoft powerpoint"}
+    canonical = preferred.get(name.casefold())
+    if canonical:
+        exact = [n for n in names if n.casefold() == canonical]
+        if len(exact) == 1:
+            return exact[0]
     matches = [n for n in names if name.casefold() in n.casefold()]
     return matches[0] if len(matches) == 1 else None
 
