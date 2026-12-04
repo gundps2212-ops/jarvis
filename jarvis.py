@@ -62,6 +62,7 @@ class Jarvis(tk.Tk):
         self.events = queue.Queue()
         self.stop = threading.Event()
         self.worker = None
+        self.restart_requested = False
         self.language = tk.StringVar(value="mr-IN")
         self.status = tk.StringVar(value="INITIALIZING")
         self.heard = tk.StringVar(value="")
@@ -90,8 +91,10 @@ class Jarvis(tk.Tk):
                  wraplength=650).pack(pady=4)
         controls = tk.Frame(self, bg="#06131e")
         controls.pack(pady=10)
-        ttk.Combobox(controls, textvariable=self.language, state="readonly",
-                     values=("mr-IN", "hi-IN", "en-IN"), width=9).pack(side="left", padx=5)
+        selector = ttk.Combobox(controls, textvariable=self.language, state="readonly",
+                     values=("mr-IN", "hi-IN", "en-IN"), width=9)
+        selector.pack(side="left", padx=5)
+        selector.bind("<<ComboboxSelected>>", self.change_language)
         ttk.Button(controls, text="Resume", command=self.start).pack(side="left", padx=5)
         ttk.Button(controls, text="Pause microphone", command=self.pause).pack(side="left", padx=5)
         ttk.Button(controls, text="Revoke mic consent", command=self.revoke).pack(side="left", padx=5)
@@ -109,6 +112,15 @@ class Jarvis(tk.Tk):
         except OSError:
             pass
 
+    def change_language(self, event=None):
+        self.save()
+        if self.consent and self.worker and self.worker.is_alive():
+            self.restart_requested = True
+            self.stop.set()
+            self.status.set("SWITCHING LANGUAGE")
+        elif self.consent:
+            self.start()
+
     def start(self):
         if self.worker and self.worker.is_alive():
             return
@@ -122,12 +134,14 @@ class Jarvis(tk.Tk):
                 return
         self.save()
         self.stop = threading.Event()
+        self.events = queue.Queue()
         self.worker = threading.Thread(target=run_session,
             args=(self.events, self.stop, self.language.get(), discover, WEB),
             daemon=True)
         self.worker.start()
 
     def pause(self):
+        self.restart_requested = False
         self.stop.set()
         self.status.set("PAUSED")
 
@@ -145,7 +159,8 @@ class Jarvis(tk.Tk):
             while True:
                 kind, value = self.events.get_nowait()
                 if kind == "done":
-                    self.status.set("MICROPHONE OFF")
+                    if not self.restart_requested:
+                        self.status.set("MICROPHONE OFF")
                 elif not self.stop.is_set():
                     if kind == "status":
                         self.status.set(value)
@@ -155,6 +170,10 @@ class Jarvis(tk.Tk):
                         self.heard.set("You: " + value)
         except queue.Empty:
             pass
+        if self.restart_requested and (not self.worker or not self.worker.is_alive()):
+            self.restart_requested = False
+            if self.consent:
+                self.start()
         self.after(100, self.poll)
 
     def animate(self):
