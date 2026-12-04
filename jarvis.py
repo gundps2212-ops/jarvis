@@ -1,4 +1,7 @@
 import os
+import queue
+import threading
+from voice import parse_command, resolve_app, start_worker
 import json
 import subprocess
 import webbrowser
@@ -54,11 +57,18 @@ class Jarvis(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("JARVIS | App Control")
-        self.geometry("760x580")
+        self.geometry("820x680")
         self.configure(bg="#06131e")
         self.apps = {}
         self.query = tk.StringVar()
         self.status = tk.StringVar(value="Ready")
+        self.voice_events = queue.Queue()
+        self.voice_stop = threading.Event()
+        self.voice_thread = None
+        self.voice_once = False
+        self.voice_consent = False
+        self.language = tk.StringVar(value="mr-IN")
+        self.heard = tk.StringVar(value="Microphone off")
         tk.Label(self, text="J A R V I S", font=("Segoe UI", 32, "bold"),
                  bg="#06131e", fg="#47e9ff").pack(pady=18)
         tk.Label(self, text="PERSONAL DESKTOP ASSISTANT", bg="#06131e",
@@ -70,6 +80,15 @@ class Jarvis(tk.Tk):
         entry.bind("<Return>", lambda e: self.command())
         ttk.Button(bar, text="Execute", command=self.command).pack(side="left")
         ttk.Button(bar, text="Refresh apps", command=self.refresh).pack(side="left")
+        mic = tk.Frame(self, bg="#06131e")
+        mic.pack(fill="x", padx=24, pady=4)
+        ttk.Combobox(mic, textvariable=self.language, state="readonly",
+                     values=("mr-IN", "hi-IN", "en-IN"), width=9).pack(side="left")
+        ttk.Button(mic, text="Speak once", command=lambda: self.start_voice(True)).pack(side="left", padx=4)
+        ttk.Button(mic, text="Hey JARVIS mode", command=lambda: self.start_voice(False)).pack(side="left", padx=4)
+        ttk.Button(mic, text="Stop mic", command=self.stop_voice).pack(side="left", padx=4)
+        tk.Label(self, textvariable=self.heard, bg="#06131e", fg="#9ccbd7",
+                 wraplength=740).pack(pady=4)
         self.listbox = tk.Listbox(self, bg="#102738", fg="#e3f8ff",
                                   selectbackground="#176b88", font=("Segoe UI", 12))
         self.listbox.pack(fill="both", expand=True, padx=24, pady=8)
@@ -79,6 +98,65 @@ class Jarvis(tk.Tk):
                  wraplength=700).pack(pady=12)
         self.query.trace_add("write", lambda *_: self.filter())
         self.after(100, self.refresh)
+        self.after(150, self.poll_voice)
+        self.protocol("WM_DELETE_WINDOW", self.close_window)
+
+    def start_voice(self, once):
+        if self.voice_thread and self.voice_thread.is_alive():
+            self.status.set("Microphone already active. Stop it before changing mode.")
+            return
+        if not self.voice_consent:
+            if not messagebox.askyesno("Online microphone recognition",
+                "While listening, speech is sent to Google's online recognition service, including phrases without the wake word. Anyone nearby can issue commands. Start microphone?"):
+                return
+            self.voice_consent = True
+        self.voice_stop = threading.Event()
+        self.voice_once = once
+        self.voice_thread = start_worker(self.voice_events, self.voice_stop, self.language.get(), once)
+        self.heard.set("Speak a command" if once else "Say: Hey JARVIS, open YouTube")
+
+    def stop_voice(self):
+        self.voice_stop.set()
+        self.status.set("Stopping microphone...")
+
+    def close_window(self):
+        self.voice_stop.set()
+        self.destroy()
+
+    def poll_voice(self):
+        try:
+            while True:
+                kind, value = self.voice_events.get_nowait()
+                if kind == "done":
+                    self.status.set("Microphone off")
+                elif not self.voice_stop.is_set():
+                    if kind == "status":
+                        self.status.set(value)
+                    elif kind == "heard":
+                        self.heard.set("Heard: " + value)
+                        self.handle_voice(value)
+        except queue.Empty:
+            pass
+        self.after(150, self.poll_voice)
+
+    def handle_voice(self, words):
+        parsed = parse_command(words, require_wake=not self.voice_once)
+        if not parsed:
+            self.heard.set("Heard (no valid command): " + words)
+            return
+        action, target = parsed
+        if action == "stop":
+            self.stop_voice()
+        elif action == "list":
+            self.query.set("")
+        elif action == "open":
+            app = resolve_app(target, self.apps)
+            if app is None:
+                self.query.set(target)
+                self.heard.set("App not found or ambiguous: " + target)
+            else:
+                self.launch(app, confirm=False)
+
 
     def refresh(self):
         self.status.set("Discovering installed apps...")
@@ -116,9 +194,9 @@ class Jarvis(tk.Tk):
         if selection:
             self.launch(self.listbox.get(selection[0]))
 
-    def launch(self, name):
+    def launch(self, name, confirm=True):
         kind, target = self.apps[name]
-        if not messagebox.askyesno("JARVIS", f"Open {name}?"):
+        if confirm and not messagebox.askyesno("JARVIS", f"Open {name}?"):
             return
         try:
             if kind == "web":
