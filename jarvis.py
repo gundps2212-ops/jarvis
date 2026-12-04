@@ -4,6 +4,7 @@ import threading
 from conversation import run_session
 from browser_control import BrowserWorker
 from brain import BrainWorker
+from ollama_router import installed_model
 from personal_bridge import open_workspace, personal_status
 import json
 import subprocess
@@ -60,7 +61,7 @@ class Jarvis(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("JARVIS | Personal AI")
-        self.geometry("800x760")
+        self.geometry("800x800")
         self.configure(bg="#06131e")
         self.events = queue.Queue()
         self.integration_events = queue.Queue()
@@ -70,6 +71,7 @@ class Jarvis(tk.Tk):
         self.brain = BrainWorker()
         self.latest_answer = None
         self.task = tk.StringVar(value="No active task")
+        self.model_status = tk.StringVar(value="Checking local AI...")
         self.restart_requested = False
         self.language = tk.StringVar(value="mr-IN")
         self.status = tk.StringVar(value="INITIALIZING")
@@ -112,6 +114,7 @@ class Jarvis(tk.Tk):
         ttk.Button(controls, text="Revoke mic consent", command=self.revoke).pack(side="left", padx=5)
         tk.Label(self, textvariable=self.task, bg="#06131e", fg="#a5e7ec",
                  wraplength=740).pack(pady=6)
+        tk.Label(self, textvariable=self.model_status, bg="#06131e", fg="#9ccbd7", wraplength=720).pack(pady=2)
         ttk.Button(self, text="Open latest answer", command=self.open_answer).pack(pady=4)
         tk.Label(self, text="AI / coding request (optional keyboard input)", bg="#06131e", fg="#9ccbd7").pack()
         self.prompt = tk.StringVar()
@@ -127,6 +130,7 @@ class Jarvis(tk.Tk):
         self.after(60, self.animate)
         self.after(100, self.poll)
         self.after(350, self.start)
+        self.after(100, self.check_model)
 
     def save(self):
         try:
@@ -186,6 +190,15 @@ class Jarvis(tk.Tk):
         except (OSError, RuntimeError) as exc:
             self.task.set(str(exc))
 
+    def check_model(self):
+        def check():
+            try:
+                value = "Ollama ready • " + installed_model()
+            except Exception as exc:
+                value = "Ollama unavailable • " + str(exc)[:140]
+            self.integration_events.put(("model_status", value))
+        threading.Thread(target=check, daemon=True).start()
+
     def check_personal(self):
         def check():
             try:
@@ -222,7 +235,11 @@ class Jarvis(tk.Tk):
     def poll(self):
         try:
             while True:
-                self.task.set(self.integration_events.get_nowait())
+                item = self.integration_events.get_nowait()
+                if isinstance(item, tuple) and item[0] == "model_status":
+                    self.model_status.set(item[1])
+                else:
+                    self.task.set(item)
         except queue.Empty:
             pass
         try:
@@ -240,6 +257,8 @@ class Jarvis(tk.Tk):
                         self.heard.set("You: " + value)
                     elif kind == "task":
                         self.task.set(value)
+                    elif kind == "model":
+                        self.model_status.set("Ollama ready • " + value)
                     elif kind == "answer":
                         self.latest_answer = value[0]
                     elif kind == "open_answer":
