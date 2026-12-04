@@ -1,3 +1,4 @@
 SpeechRecognition[audio]>=3.10,<4
 pyttsx3>=2.90,<3
 yt-dlp
+playwright>=1.45,<2
