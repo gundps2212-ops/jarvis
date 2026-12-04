@@ -1,7 +1,7 @@
 import os
 import queue
 import threading
-from voice import parse_command, resolve_app, start_worker
+from conversation import run_session
 import json
 import subprocess
 import webbrowser
@@ -56,160 +56,124 @@ def discover():
 class Jarvis(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("JARVIS | App Control")
-        self.geometry("820x680")
+        self.title("JARVIS | Personal AI")
+        self.geometry("720x580")
         self.configure(bg="#06131e")
-        self.apps = {}
-        self.query = tk.StringVar()
-        self.status = tk.StringVar(value="Ready")
-        self.voice_events = queue.Queue()
-        self.voice_stop = threading.Event()
-        self.voice_thread = None
-        self.voice_once = False
-        self.voice_consent = False
+        self.events = queue.Queue()
+        self.stop = threading.Event()
+        self.worker = None
         self.language = tk.StringVar(value="mr-IN")
-        self.heard = tk.StringVar(value="Microphone off")
-        tk.Label(self, text="J A R V I S", font=("Segoe UI", 32, "bold"),
-                 bg="#06131e", fg="#47e9ff").pack(pady=18)
+        self.status = tk.StringVar(value="INITIALIZING")
+        self.heard = tk.StringVar(value="")
+        self.reply = tk.StringVar(value="Hello sir. What can I do for you?")
+        self.config_path = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "JarvisAI" / "settings.json"
+        self.consent = False
+        try:
+            settings = json.loads(self.config_path.read_text(encoding="utf-8"))
+            self.consent = settings.get("online_mic_consent") is True
+            if settings.get("language") in ("mr-IN", "hi-IN", "en-IN"):
+                self.language.set(settings["language"])
+        except (OSError, ValueError, AttributeError):
+            pass
+        tk.Label(self, text="J A R V I S", font=("Segoe UI", 30, "bold"),
+                 bg="#06131e", fg="#47e9ff").pack(pady=(24, 0))
         tk.Label(self, text="PERSONAL DESKTOP ASSISTANT", bg="#06131e",
-                 fg="#9ccbd7").pack()
-        bar = tk.Frame(self, bg="#06131e")
-        bar.pack(fill="x", padx=24, pady=16)
-        entry = ttk.Entry(bar, textvariable=self.query)
-        entry.pack(side="left", fill="x", expand=True)
-        entry.bind("<Return>", lambda e: self.command())
-        ttk.Button(bar, text="Execute", command=self.command).pack(side="left")
-        ttk.Button(bar, text="Refresh apps", command=self.refresh).pack(side="left")
-        mic = tk.Frame(self, bg="#06131e")
-        mic.pack(fill="x", padx=24, pady=4)
-        ttk.Combobox(mic, textvariable=self.language, state="readonly",
-                     values=("mr-IN", "hi-IN", "en-IN"), width=9).pack(side="left")
-        ttk.Button(mic, text="Speak once", command=lambda: self.start_voice(True)).pack(side="left", padx=4)
-        ttk.Button(mic, text="Hey JARVIS mode", command=lambda: self.start_voice(False)).pack(side="left", padx=4)
-        ttk.Button(mic, text="Stop mic", command=self.stop_voice).pack(side="left", padx=4)
-        tk.Label(self, textvariable=self.heard, bg="#06131e", fg="#9ccbd7",
-                 wraplength=740).pack(pady=4)
-        self.listbox = tk.Listbox(self, bg="#102738", fg="#e3f8ff",
-                                  selectbackground="#176b88", font=("Segoe UI", 12))
-        self.listbox.pack(fill="both", expand=True, padx=24, pady=8)
-        self.listbox.bind("<Double-1>", lambda e: self.open_selected())
-        ttk.Button(self, text="Open selected app", command=self.open_selected).pack(pady=8)
+                 fg="#9ccbd7").pack(pady=4)
+        self.canvas = tk.Canvas(self, width=260, height=250, bg="#06131e", highlightthickness=0)
+        self.canvas.pack()
+        self.angle = 0
         tk.Label(self, textvariable=self.status, bg="#06131e", fg="#47e9ff",
-                 wraplength=700).pack(pady=12)
-        self.query.trace_add("write", lambda *_: self.filter())
-        self.after(100, self.refresh)
-        self.after(150, self.poll_voice)
+                 font=("Segoe UI", 12, "bold"), wraplength=660).pack(pady=4)
+        tk.Label(self, textvariable=self.reply, bg="#06131e", fg="#e3f8ff",
+                 font=("Segoe UI", 15), wraplength=650).pack(pady=8)
+        tk.Label(self, textvariable=self.heard, bg="#06131e", fg="#9ccbd7",
+                 wraplength=650).pack(pady=4)
+        controls = tk.Frame(self, bg="#06131e")
+        controls.pack(pady=10)
+        ttk.Combobox(controls, textvariable=self.language, state="readonly",
+                     values=("mr-IN", "hi-IN", "en-IN"), width=9).pack(side="left", padx=5)
+        ttk.Button(controls, text="Resume", command=self.start).pack(side="left", padx=5)
+        ttk.Button(controls, text="Pause microphone", command=self.pause).pack(side="left", padx=5)
+        ttk.Button(controls, text="Revoke mic consent", command=self.revoke).pack(side="left", padx=5)
         self.protocol("WM_DELETE_WINDOW", self.close_window)
+        self.after(60, self.animate)
+        self.after(100, self.poll)
+        self.after(350, self.start)
 
-    def start_voice(self, once):
-        if self.voice_thread and self.voice_thread.is_alive():
-            self.status.set("Microphone already active. Stop it before changing mode.")
+    def save(self):
+        try:
+            self.config_path.parent.mkdir(parents=True, exist_ok=True)
+            self.config_path.write_text(json.dumps({
+                "online_mic_consent": self.consent, "language": self.language.get()
+            }), encoding="utf-8")
+        except OSError:
+            pass
+
+    def start(self):
+        if self.worker and self.worker.is_alive():
             return
-        if not self.voice_consent:
-            if not messagebox.askyesno("Online microphone recognition",
-                "While listening, speech is sent to Google's online recognition service, including phrases without the wake word. Anyone nearby can issue commands. Start microphone?"):
+        if not self.consent:
+            self.consent = messagebox.askyesno("JARVIS microphone permission",
+                "Allow automatic online voice listening whenever JARVIS opens? "
+                "Microphone audio is sent to Google's speech recognition service. "
+                "Anyone nearby can issue commands. Pause or revoke anytime.")
+            if not self.consent:
+                self.status.set("MICROPHONE OFF")
                 return
-            self.voice_consent = True
-        self.voice_stop = threading.Event()
-        self.voice_once = once
-        self.voice_thread = start_worker(self.voice_events, self.voice_stop, self.language.get(), once)
-        self.heard.set("Speak a command" if once else "Say: Hey JARVIS, open YouTube")
+        self.save()
+        self.stop = threading.Event()
+        self.worker = threading.Thread(target=run_session,
+            args=(self.events, self.stop, self.language.get(), discover, WEB),
+            daemon=True)
+        self.worker.start()
 
-    def stop_voice(self):
-        self.voice_stop.set()
-        self.status.set("Stopping microphone...")
+    def pause(self):
+        self.stop.set()
+        self.status.set("PAUSED")
+
+    def revoke(self):
+        self.pause()
+        self.consent = False
+        self.save()
 
     def close_window(self):
-        self.voice_stop.set()
+        self.stop.set()
         self.destroy()
 
-    def poll_voice(self):
+    def poll(self):
         try:
             while True:
-                kind, value = self.voice_events.get_nowait()
+                kind, value = self.events.get_nowait()
                 if kind == "done":
-                    self.status.set("Microphone off")
-                elif not self.voice_stop.is_set():
+                    self.status.set("MICROPHONE OFF")
+                elif not self.stop.is_set():
                     if kind == "status":
                         self.status.set(value)
+                    elif kind == "reply":
+                        self.reply.set(value)
                     elif kind == "heard":
-                        self.heard.set("Heard: " + value)
-                        self.handle_voice(value)
+                        self.heard.set("You: " + value)
         except queue.Empty:
             pass
-        self.after(150, self.poll_voice)
+        self.after(100, self.poll)
 
-    def handle_voice(self, words):
-        parsed = parse_command(words, require_wake=not self.voice_once)
-        if not parsed:
-            self.heard.set("Heard (no valid command): " + words)
-            return
-        action, target = parsed
-        if action == "stop":
-            self.stop_voice()
-        elif action == "list":
-            self.query.set("")
-        elif action == "open":
-            app = resolve_app(target, self.apps)
-            if app is None:
-                self.query.set(target)
-                self.heard.set("App not found or ambiguous: " + target)
-            else:
-                self.launch(app, confirm=False)
-
-
-    def refresh(self):
-        self.status.set("Discovering installed apps...")
-        self.update_idletasks()
-        self.apps = {name: ("web", url) for name, url in WEB.items()}
-        self.apps.update(discover())
-        self.filter()
-        self.status.set(f"{len(self.apps)} shortcuts available")
-
-    def filter(self):
-        q = self.query.get().strip().casefold()
-        for prefix in ("jarvis ", "open "):
-            if q.startswith(prefix):
-                q = q[len(prefix):].strip()
-        if q in ("show all apps", "all apps"):
-            q = ""
-        self.listbox.delete(0, tk.END)
-        for name in sorted(self.apps, key=str.casefold):
-            if q in name.casefold():
-                self.listbox.insert(tk.END, name)
-
-    def command(self):
-        if self.query.get().strip().casefold() in ("show all apps", "all apps"):
-            self.query.set("")
-            return
-        if self.listbox.size() == 1:
-            self.launch(self.listbox.get(0))
-        elif self.listbox.size():
-            self.status.set("Select the matching app from the list.")
-        else:
-            self.status.set("No matching app. Try Refresh apps.")
-
-    def open_selected(self):
-        selection = self.listbox.curselection()
-        if selection:
-            self.launch(self.listbox.get(selection[0]))
-
-    def launch(self, name, confirm=True):
-        kind, target = self.apps[name]
-        if confirm and not messagebox.askyesno("JARVIS", f"Open {name}?"):
-            return
-        try:
-            if kind == "web":
-                webbrowser.open(target)
-            elif kind == "shortcut":
-                os.startfile(target)
-            elif kind == "app":
-                os.startfile("shell:AppsFolder\\" + target)
-            else:
-                subprocess.Popen([target])
-            self.status.set(f"Launch requested: {name}")
-        except OSError as exc:
-            self.status.set(f"Could not open {name}: {exc}")
+    def animate(self):
+        self.angle = (self.angle + 4) % 360
+        c = self.canvas
+        c.delete("all")
+        active = self.status.get() in ("LISTENING", "SPEAKING", "PROCESSING")
+        color = "#47e9ff" if active else "#31758b"
+        for radius in (110, 91, 72):
+            c.create_oval(130-radius, 125-radius, 130+radius, 125+radius,
+                          outline="#164456", width=2)
+        for offset in (0, 120, 240):
+            c.create_arc(20, 15, 240, 235, start=self.angle+offset,
+                         extent=50, style="arc", outline=color, width=4)
+            c.create_arc(39, 34, 221, 216, start=-self.angle+offset,
+                         extent=32, style="arc", outline="#268fa8", width=3)
+        c.create_oval(76, 71, 184, 179, fill="#0c2b3c", outline=color, width=2)
+        c.create_text(130, 125, text="AI", fill=color, font=("Segoe UI", 32, "bold"))
+        self.after(60, self.animate)
 
 if __name__ == "__main__":
     Jarvis().mainloop()
