@@ -5,6 +5,8 @@ from conversation import run_session
 from browser_control import BrowserWorker
 from brain import BrainWorker
 from pc_control import PCWorker
+from advanced import AdvancedWorker, capture_screen, checked_file, apply_edit
+from hud3d import draw_hud
 from ollama_router import installed_model
 from personal_bridge import open_workspace, personal_status
 import json
@@ -61,8 +63,9 @@ def discover():
 class Jarvis(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("JARVIS | Personal AI")
-        self.geometry("800x800")
+        self.title("JARVIS | Advanced AI v1.0")
+        self.geometry("900x780")
+        self.minsize(720, 650)
         self.configure(bg="#06131e")
         self.events = queue.Queue()
         self.integration_events = queue.Queue()
@@ -71,6 +74,12 @@ class Jarvis(tk.Tk):
         self.browser = BrowserWorker()
         self.brain = BrainWorker()
         self.pc = PCWorker()
+        self.advanced = AdvancedWorker()
+        self.advanced_cancel = threading.Event()
+        self.project_root = None
+        self.project_file = None
+        self.project_label = tk.StringVar(value='No project file selected')
+        self.edit_preview = None
         self.pc_result = ''
         self.latest_text = ''
         self.latest_answer = None
@@ -94,21 +103,25 @@ class Jarvis(tk.Tk):
                 self.language.set(settings["language"])
         except (OSError, ValueError, AttributeError):
             pass
-        tk.Label(self, text="J A R V I S", font=("Segoe UI", 30, "bold"),
-                 bg="#06131e", fg="#47e9ff").pack(pady=(24, 0))
-        tk.Label(self, text="PERSONAL DESKTOP ASSISTANT", bg="#06131e",
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure("TButton", background="#123449", foreground="#e3f8ff", bordercolor="#28536a", padding=6)
+        style.map("TButton", background=[("active", "#20536a")])
+        tk.Label(self, text="J A R V I S", font=("Segoe UI", 24, "bold"),
+                 bg="#06131e", fg="#47e9ff").pack(pady=(8, 0))
+        tk.Label(self, text="LOCAL AI   /   DESKTOP COMMAND CENTER", bg="#06131e",
                  fg="#9ccbd7").pack(pady=4)
-        self.canvas = tk.Canvas(self, width=260, height=250, bg="#06131e", highlightthickness=0)
-        self.canvas.pack()
+        self.canvas = tk.Canvas(self, width=520, height=230, bg="#06131e", highlightthickness=0)
+        self.canvas.pack(fill="x", padx=20)
         self.angle = 0
         tk.Label(self, textvariable=self.status, bg="#06131e", fg="#47e9ff",
                  font=("Segoe UI", 12, "bold"), wraplength=660).pack(pady=4)
         tk.Label(self, textvariable=self.reply, bg="#06131e", fg="#e3f8ff",
-                 font=("Segoe UI", 15), wraplength=650).pack(pady=8)
+                 font=("Segoe UI", 12), wraplength=760).pack(pady=3)
         tk.Label(self, textvariable=self.heard, bg="#06131e", fg="#9ccbd7",
                  wraplength=650).pack(pady=4)
         controls = tk.Frame(self, bg="#06131e")
-        controls.pack(pady=10)
+        controls.pack(pady=4)
         selector = ttk.Combobox(controls, textvariable=self.language, state="readonly",
                      values=("mr-IN", "hi-IN", "en-IN"), width=9)
         selector.pack(side="left", padx=5)
@@ -124,6 +137,12 @@ class Jarvis(tk.Tk):
         ttk.Button(tools, text="Open latest answer", command=self.open_answer).pack(side="left", padx=4)
         ttk.Button(tools, text="View PC result", command=self.view_pc_result).pack(side="left", padx=4)
         ttk.Button(tools, text="Save code draft", command=self.save_code).pack(side="left", padx=4)
+        ttk.Button(tools, text="Analyze screen", command=lambda: self.vision("Describe the visible screen and explain any errors.")).pack(side="left", padx=4)
+        project = tk.Frame(self, bg="#06131e")
+        project.pack(pady=3)
+        ttk.Button(project, text="Select project file", command=self.select_project).pack(side="left", padx=4)
+        ttk.Button(project, text="Edit selected file", command=lambda: self.request_edit(self.prompt.get())).pack(side="left", padx=4)
+        tk.Label(self, textvariable=self.project_label, bg="#06131e", fg="#9ccbd7", wraplength=760).pack()
         tk.Label(self, text="AI / coding request (optional keyboard input)", bg="#06131e", fg="#9ccbd7").pack()
         self.prompt = tk.StringVar()
         entry = ttk.Entry(self, textvariable=self.prompt, width=65)
@@ -182,6 +201,8 @@ class Jarvis(tk.Tk):
     def pause(self):
         self.restart_requested = False
         self.stop.set()
+        self.advanced_cancel.set()
+        self.edit_preview = None
         self.status.set("PAUSED")
 
     def revoke(self):
@@ -255,6 +276,87 @@ class Jarvis(tk.Tk):
         except OSError as exc:
             self.task.set(str(exc))
 
+    def advanced_token(self):
+        if self.advanced_cancel.is_set():
+            self.advanced_cancel = threading.Event()
+        return self.advanced_cancel
+
+    def vision(self, question):
+        if not messagebox.askyesno("Local screen analysis", "Capture the primary screen once and send it to your local Ollama vision model? Hide sensitive information first."):
+            return
+        # Minimize so the screenshot captures the desktop rather than the assistant.
+        self.iconify()
+        token = self.advanced_token()
+        def capture():
+            if token.is_set():
+                return
+            try:
+                image = capture_screen()
+                if not self.advanced.submit("vision", (image, question, self.language.get()), self.integration_events, token):
+                    self.task.set("Advanced task queue full.")
+                else:
+                    self.task.set("Analyzing screen locally...")
+            except Exception as exc:
+                self.task.set(str(exc))
+            finally:
+                self.deiconify()
+        self.after(650, capture)
+
+    def select_project(self):
+        root = filedialog.askdirectory(title="Select the project folder")
+        if not root:
+            return
+        file = filedialog.askopenfilename(title="Choose one source file", initialdir=root)
+        if not file:
+            return
+        try:
+            relative = str(Path(file).resolve().relative_to(Path(root).resolve()))
+            checked_file(root, relative)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Project", str(exc))
+            return
+        self.project_root, self.project_file = root, relative
+        self.project_label.set("Project: " + Path(root).name + " / " + relative)
+        self.edit_preview = None
+
+    def request_edit(self, instruction):
+        if not self.project_file:
+            self.select_project()
+        if not self.project_file or not instruction.strip():
+            self.task.set("Select a project file and describe the desired edit.")
+            return
+        if not messagebox.askyesno("Local project edit", "Send this selected source file to local Ollama for a proposed edit? Review the diff before applying.\n\n" + self.project_file):
+            return
+        self.edit_preview = None
+        if self.advanced.submit("edit", (self.project_root, self.project_file, instruction), self.integration_events, self.advanced_token()):
+            self.task.set("Preparing project edit preview...")
+        else:
+            self.task.set("Advanced task queue full.")
+
+    def show_edit(self, edit):
+        self.edit_preview = edit
+        win = tk.Toplevel(self)
+        win.title("JARVIS | Review proposed changes")
+        win.geometry("900x580")
+        text = tk.Text(win, wrap="none", bg="#081923", fg="#d5f5ff")
+        text.pack(fill="both", expand=True)
+        text.insert("1.0", edit.diff() or "No changes")
+        text.config(state="disabled")
+        def apply():
+            if self.edit_preview is not edit or self.advanced_cancel.is_set():
+                messagebox.showwarning("Edit", "This preview is no longer active.")
+                return
+            if not messagebox.askyesno("Apply source changes", "Replace the selected file with this reviewed version? A backup will be saved. No code will be executed.", parent=win):
+                return
+            try:
+                backup = apply_edit(edit)
+                self.edit_preview = None
+                self.task.set("Project file updated. Backup: " + backup)
+                win.destroy()
+            except Exception as exc:
+                messagebox.showerror("Edit failed", str(exc), parent=win)
+        ttk.Button(win, text="Apply reviewed changes + backup", command=apply).pack(pady=5)
+
     def open_answer(self):
         if self.latest_answer:
             try:
@@ -266,6 +368,7 @@ class Jarvis(tk.Tk):
 
     def close_window(self):
         self.browser.close()
+        self.advanced_cancel.set()
         self.stop.set()
         self.destroy()
 
@@ -275,6 +378,16 @@ class Jarvis(tk.Tk):
                 item = self.integration_events.get_nowait()
                 if isinstance(item, tuple) and item[0] == "model_status":
                     self.model_status.set(item[1])
+                elif isinstance(item, tuple) and item[0] == "vision_result":
+                    if not self.advanced_cancel.is_set():
+                        self.pc_result = item[1]
+                        self.task.set("Visual analysis complete • View PC result")
+                        self.view_pc_result()
+                elif isinstance(item, tuple) and item[0] == "edit_preview":
+                    if not self.advanced_cancel.is_set():
+                        self.show_edit(item[1])
+                elif isinstance(item, tuple) and item[0] == "advanced_error":
+                    self.task.set(item[1])
                 else:
                     self.task.set(item)
         except queue.Empty:
@@ -310,6 +423,10 @@ class Jarvis(tk.Tk):
                                 "\n\nOnly approve if the intended window and action are correct. Save your work before shutdown or restart."))
                         finally:
                             accepted.set()
+                    elif kind == "vision_request":
+                        self.vision(value)
+                    elif kind == "edit_request":
+                        self.request_edit(value)
                     elif kind == "open_answer":
                         self.open_answer()
         except queue.Empty:
@@ -321,22 +438,9 @@ class Jarvis(tk.Tk):
         self.after(100, self.poll)
 
     def animate(self):
-        self.angle = (self.angle + 4) % 360
-        c = self.canvas
-        c.delete("all")
-        active = self.status.get() in ("LISTENING", "SPEAKING", "PROCESSING")
-        color = "#47e9ff" if active else "#31758b"
-        for radius in (110, 91, 72):
-            c.create_oval(130-radius, 125-radius, 130+radius, 125+radius,
-                          outline="#164456", width=2)
-        for offset in (0, 120, 240):
-            c.create_arc(20, 15, 240, 235, start=self.angle+offset,
-                         extent=50, style="arc", outline=color, width=4)
-            c.create_arc(39, 34, 221, 216, start=-self.angle+offset,
-                         extent=32, style="arc", outline="#268fa8", width=3)
-        c.create_oval(76, 71, 184, 179, fill="#0c2b3c", outline=color, width=2)
-        c.create_text(130, 125, text="AI", fill=color, font=("Segoe UI", 32, "bold"))
-        self.after(60, self.animate)
+        self.angle = (self.angle + 3) % 360
+        draw_hud(self.canvas, self.angle, self.status.get())
+        self.after(85, self.animate)
 
 if __name__ == "__main__":
     Jarvis().mainloop()
