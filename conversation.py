@@ -1,6 +1,7 @@
 """Turn-taking voice session: speak, listen, execute, speak again."""
 import datetime
 import os
+import queue
 import re
 import subprocess
 import webbrowser
@@ -10,6 +11,7 @@ from media import media_intent
 from browser_control import browser_intent
 from brain import ai_intent
 from windows_control import windows_action, execute
+from natural_search import search_intent, clean
 
 PHRASES = {
     "mr-IN": ("नमस्कार सर. मी जार्विस. तुमच्यासाठी काय करू?",
@@ -127,8 +129,21 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             return
         with sr.Microphone() as source:
             recognizer.adjust_for_ambient_noise(source, duration=0.7)
+        spoken_answers = queue.Queue()
+        pending_search = False
+        def submit_ai(prompt):
+            if brain.submit(prompt, speaker.language, events, stop, spoken_answers):
+                put("task", "AI request submitted. You can keep giving commands.")
+                say("I am working on your question." if speaker.language == "en-IN" else p[4])
+            else:
+                put("task", "AI task queue is full.")
         say(p[0], display[0])
         while not stop.is_set():
+            try:
+                response = spoken_answers.get_nowait()
+                say(response)
+            except queue.Empty:
+                pass
             put("status", "LISTENING")
             try:
                 with sr.Microphone() as source:
@@ -161,6 +176,24 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             if command and command[0] == "stop":
                 say(p[6], display[6])
                 break
+            search = search_intent(words)
+            if pending_search and search is None and not command and not browser_intent(words) and not windows_action(words):
+                search = clean(words)
+            pending_search = False
+            if search is not None:
+                if not search:
+                    pending_search = True
+                    prompts = {"mr-IN": "काय शोधू?", "hi-IN": "क्या खोजूँ?", "en-IN": "What should I search for?"}
+                    say(prompts[speaker.language], prompts[language])
+                else:
+                    try:
+                        if not stop.is_set():
+                            launch("web", "https://www.google.com/search?" + urlencode({"q": search}))
+                            put("task", "Google search: " + search)
+                            say(p[4] + " " + p[1], display[4] + " " + search + ". " + display[1])
+                    except (OSError, RuntimeError):
+                        say(p[5], display[5])
+                continue
             win = windows_action(words)
             if win:
                 try:
@@ -179,11 +212,7 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 continue
             prompt = ai_intent(words)
             if prompt:
-                if brain.submit(prompt, language, events, stop):
-                    say("AI request submitted." if speaker.language == "en-IN" else p[4],
-                        "AI request submitted. You can keep giving commands.")
-                else:
-                    put("task", "AI task queue is full.")
+                submit_ai(prompt)
                 continue
             if normalized in ("open latest answer", "open answer", "answer open kar", "उत्तर उघड", "आन्सर ओपन कर"):
                 put("open_answer", None)
@@ -218,18 +247,6 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 now = datetime.datetime.now().strftime("%I:%M %p")
                 say(now + ". " + p[1], now + ". " + display[1])
                 continue
-            # Only explicit web search prefixes; search text is encoded as data.
-            search = next((normalized[len(prefix):].strip() for prefix in
-                           ("search google for ", "google search ", "गूगल सर्च ", "गुगल सर्च ")
-                           if normalized.startswith(prefix)), None)
-            if search:
-                try:
-                    if not stop.is_set():
-                        launch("web", "https://www.google.com/search?" + urlencode({"q": search}))
-                        say(p[4] + " " + p[1], display[4] + " " + display[1])
-                except RuntimeError:
-                    say(p[5], display[5])
-                continue
             intent = small_talk_intent(words)
             if intent == "greeting":
                 say(p[0], display[0])
@@ -237,7 +254,8 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 say(SMALL_REPLIES[speaker.language][intent] + " " + p[1],
                     SMALL_REPLIES[language][intent] + " " + display[1])
             else:
-                say(p[2], display[2])
+                # Unknown natural-language requests go to the AI as text only.
+                submit_ai(words)
     except Exception as exc:
         put("reply", f"Microphone or setup error: {exc}. Check setup and press Resume.")
     finally:
