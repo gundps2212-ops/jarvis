@@ -229,13 +229,19 @@ class PCWorker:
                             break
                     if cancel.is_set() or not decision or not decision[0]:
                         continue
+                    if hwnd is not None and foreground_handle() != hwnd:
+                        from pywinauto import Desktop
+                        Desktop(backend="uia").window(handle=hwnd).set_focus()
+                        if foreground_handle() != hwnd:
+                            raise RuntimeError("Could not restore original target window.")
                 result = execute_pc(action,value,cancel,hwnd)
                 if not cancel.is_set():
                     events.put(("pc_result",result))
                     if action not in ("screen","find","windows"):
-                        spoken.put(result[:220])
+                        spoken.put(("pc", result[:220]))
                     else:
-                        spoken.put("The result is displayed in the JARVIS window.")
+                        spoken.put(("pc", "The result is available in JARVIS. Open PC result to view it."))
             except Exception as exc:
                 if not cancel.is_set():
                     events.put(("pc_result","PC action failed: "+str(exc)[:250]))
+                    spoken.put(("pc", "The computer action failed. Check the displayed result."))
