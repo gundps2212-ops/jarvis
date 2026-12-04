@@ -97,7 +97,7 @@ def launch(kind, target):
     else:
         raise ValueError("Unknown app target")
 
-def run_session(events, stop, language, discover, web_apps, browser, brain, pc):
+def run_session(events, stop, language, discover, web_apps, browser, brain, pc, vision_speech):
     def put(kind, value):
         events.put((kind, value))
     try:
@@ -152,6 +152,12 @@ def run_session(events, stop, language, discover, web_apps, browser, brain, pc):
                 put("task", "AI task queue is full.")
         say(p[0], display[0])
         while not stop.is_set():
+            try:
+                token, visual_reply = vision_speech.get_nowait()
+                if token is stop:
+                    say(visual_reply)
+            except queue.Empty:
+                pass
             try:
                 response = spoken_answers.get_nowait()
                 if not isinstance(response, tuple):
