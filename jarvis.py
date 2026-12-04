@@ -2,6 +2,8 @@ import os
 import queue
 import threading
 from conversation import run_session
+from browser_control import BrowserWorker
+from brain import BrainWorker
 import json
 import subprocess
 import webbrowser
@@ -57,11 +59,15 @@ class Jarvis(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("JARVIS | Personal AI")
-        self.geometry("720x580")
+        self.geometry("800x700")
         self.configure(bg="#06131e")
         self.events = queue.Queue()
         self.stop = threading.Event()
         self.worker = None
+        self.browser = BrowserWorker()
+        self.brain = BrainWorker()
+        self.latest_answer = None
+        self.task = tk.StringVar(value="No active task")
         self.restart_requested = False
         self.language = tk.StringVar(value="mr-IN")
         self.status = tk.StringVar(value="INITIALIZING")
@@ -98,6 +104,15 @@ class Jarvis(tk.Tk):
         ttk.Button(controls, text="Resume", command=self.start).pack(side="left", padx=5)
         ttk.Button(controls, text="Pause microphone", command=self.pause).pack(side="left", padx=5)
         ttk.Button(controls, text="Revoke mic consent", command=self.revoke).pack(side="left", padx=5)
+        tk.Label(self, textvariable=self.task, bg="#06131e", fg="#a5e7ec",
+                 wraplength=740).pack(pady=6)
+        ttk.Button(self, text="Open latest answer", command=self.open_answer).pack(pady=4)
+        tk.Label(self, text="AI / coding request (optional keyboard input)", bg="#06131e", fg="#9ccbd7").pack()
+        self.prompt = tk.StringVar()
+        entry = ttk.Entry(self, textvariable=self.prompt, width=65)
+        entry.pack(pady=4)
+        entry.bind("<Return>", lambda event: self.ask_ai())
+        ttk.Button(self, text="Ask local AI", command=self.ask_ai).pack()
         self.protocol("WM_DELETE_WINDOW", self.close_window)
         self.after(60, self.animate)
         self.after(100, self.poll)
@@ -136,7 +151,7 @@ class Jarvis(tk.Tk):
         self.stop = threading.Event()
         self.events = queue.Queue()
         self.worker = threading.Thread(target=run_session,
-            args=(self.events, self.stop, self.language.get(), discover, WEB),
+            args=(self.events, self.stop, self.language.get(), discover, WEB, self.browser, self.brain),
             daemon=True)
         self.worker.start()
 
@@ -150,7 +165,27 @@ class Jarvis(tk.Tk):
         self.consent = False
         self.save()
 
+    def ask_ai(self):
+        prompt = self.prompt.get().strip()
+        if not prompt:
+            return
+        if self.brain.submit(prompt, self.language.get(), self.events, self.stop):
+            self.task.set("AI request submitted.")
+            self.prompt.set("")
+        else:
+            self.task.set("AI queue full.")
+
+    def open_answer(self):
+        if self.latest_answer:
+            try:
+                os.startfile(self.latest_answer)
+            except OSError as exc:
+                self.task.set(str(exc))
+        else:
+            self.task.set("No AI answer yet.")
+
     def close_window(self):
+        self.browser.close()
         self.stop.set()
         self.destroy()
 
@@ -168,6 +203,12 @@ class Jarvis(tk.Tk):
                         self.reply.set(value)
                     elif kind == "heard":
                         self.heard.set("You: " + value)
+                    elif kind == "task":
+                        self.task.set(value)
+                    elif kind == "answer":
+                        self.latest_answer = value[0]
+                    elif kind == "open_answer":
+                        self.open_answer()
         except queue.Empty:
             pass
         if self.restart_requested and (not self.worker or not self.worker.is_alive()):
