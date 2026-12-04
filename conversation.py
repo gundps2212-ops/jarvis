@@ -242,6 +242,13 @@ def run_session(events, stop, language, discover, web_apps, browser, brain, pc):
                 pending_search = False
                 say(p[4], display[4])
                 continue
+            vision_words = clean(words)
+            if vision_words in ("analyze screen", "describe screen", "explain screen", "look at my screen", "explain this error", "स्क्रीन समजावून सांग", "स्क्रीन बघ", "स्क्रीन देखो"):
+                put("vision_request", words)
+                continue
+            if vision_words.startswith(("edit project ", "edit selected file ", "प्रोजेक्ट एडिट कर ", "फाइल एडिट कर ")):
+                put("edit_request", words)
+                continue
             desktop_action = pc_intent(words)
             if desktop_action:
                 action, value = desktop_action
