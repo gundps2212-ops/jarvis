@@ -20,8 +20,11 @@ def media_intent(words):
     s = re.sub(r"^(?:please|कृपया|प्लीज)\s+", "", s)
     if re.search(NEG, s):
         return None
+    explicit_youtube = bool(re.search(r"(?:^|\s)" + YT + r"(?:\s|$)", s))
     s = re.sub(r"^" + OPEN + r"\s+" + YT + r"\s+" + JOIN + r"\s+", "", s)
     for action, verb in (("play", PLAY), ("search", SEARCH)):
+        if action == "search" and not explicit_youtube:
+            continue
         patterns = (
             verb + r"\s+(.+?)\s+" + ON + r"\s+" + YT,
             YT + r"\s+(?:(?:वर|पर)\s+)?" + verb + r"\s+(.+)",
