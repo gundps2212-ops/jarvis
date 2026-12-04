@@ -20,9 +20,9 @@ class BrainWorker:
         self.thread = None
         self.history = []
 
-    def submit(self, prompt, language, events, cancel):
+    def submit(self, prompt, language, events, cancel, spoken=None):
         try:
-            self.jobs.put_nowait((prompt, language, events, cancel))
+            self.jobs.put_nowait((prompt, language, events, cancel, spoken))
         except queue.Full:
             return False
         if not self.thread or not self.thread.is_alive():
@@ -33,14 +33,14 @@ class BrainWorker:
     def run(self):
         while True:
             try:
-                prompt, language, events, cancel = self.jobs.get(timeout=5)
+                prompt, language, events, cancel, spoken = self.jobs.get(timeout=60)
             except queue.Empty:
                 return
             if cancel.is_set():
                 continue
             try:
                 lang = {"mr-IN":"Marathi", "hi-IN":"Hindi", "en-IN":"English"}[language]
-                system = {"role":"system","content":f"Be a helpful personal coding and research assistant. Answer in {lang} unless the user requests otherwise. Clearly distinguish uncertainty. You cannot browse or control the computer. Provide code drafts only; never claim execution."}
+                system = {"role":"system","content":f"Be a helpful personal coding and research assistant. Answer in {lang} unless the user requests otherwise. Clearly distinguish uncertainty. You cannot browse or control the computer. For ordinary questions give a concise answer suitable for speech. For code requests provide code drafts only; never claim execution."}
                 model = os.environ.get("JARVIS_MODEL", "qwen2.5-coder:1.5b")
                 messages = [system] + self.history[-4:] + [{"role":"user","content":prompt}]
                 req = Request("http://127.0.0.1:11434/api/chat",
@@ -58,6 +58,14 @@ class BrainWorker:
                 self.history = self.history[-4:]
                 events.put(("answer", (str(path), answer)))
                 events.put(("task", "AI answer ready. Use Open latest answer."))
+                if spoken is not None:
+                    summary = re.sub(r"```[\s\S]*?```", " ", answer).strip()
+                    summary = re.sub(r"[*#`]", "", summary)
+                    if len(summary) > 700:
+                        summary = summary[:700].rsplit(" ", 1)[0] + "..."
+                    spoken.put(summary or {"en-IN":"Your code draft is saved.", "hi-IN":"कोड तैयार है।", "mr-IN":"कोड तयार आहे."}[language])
             except Exception as exc:
                 if not cancel.is_set():
                     events.put(("task", "AI unavailable. Start Ollama and pull qwen2.5-coder:1.5b. " + str(exc)[:100]))
+                    if spoken is not None:
+                        spoken.put({"en-IN":"The local AI is unavailable. Please start Ollama, or ask me to search Google.", "hi-IN":"स्थानीय ए आई उपलब्ध नहीं है। गूगल पर खोजने को कहें।", "mr-IN":"स्थानिक ए आय उपलब्ध नाही. गुगलवर शोधायला सांगा."}[language])
