@@ -6,7 +6,9 @@ import subprocess
 import webbrowser
 from urllib.parse import urlencode
 from voice import parse_command, resolve_app, NAMES
-from media import media_intent, search_url, video_url
+from media import media_intent
+from browser_control import browser_intent
+from brain import ai_intent
 
 PHRASES = {
     "mr-IN": ("नमस्कार सर. मी जार्विस. तुमच्यासाठी काय करू?",
@@ -91,7 +93,7 @@ def launch(kind, target):
     else:
         raise ValueError("Unknown app target")
 
-def run_session(events, stop, language, discover, web_apps):
+def run_session(events, stop, language, discover, web_apps, browser, brain):
     def put(kind, value):
         events.put((kind, value))
     try:
@@ -145,25 +147,31 @@ def run_session(events, stop, language, discover, web_apps):
             if command and command[0] == "stop":
                 say(p[6], display[6])
                 break
+            control = browser_intent(words)
+            if control:
+                if browser.submit(control, "", events, stop):
+                    put("task", "Browser command requested: " + control)
+                else:
+                    put("task", "Browser task queue is full.")
+                continue
+            prompt = ai_intent(words)
+            if prompt:
+                if brain.submit(prompt, language, events, stop):
+                    say("AI request submitted." if speaker.language == "en-IN" else p[4],
+                        "AI request submitted. You can keep giving commands.")
+                else:
+                    put("task", "AI task queue is full.")
+                continue
+            if normalized in ("open latest answer", "open answer", "answer open kar", "उत्तर उघड", "आन्सर ओपन कर"):
+                put("open_answer", None)
+                continue
             media = media_intent(words)
             if media:
                 action, query = media
-                put("status", "SEARCHING YOUTUBE")
-                try:
-                    url, resolved = video_url(query) if action == "play" else (search_url(query), False)
-                    if stop.is_set():
-                        break
-                    launch("web", url)
-                    replies = {
-                        "mr-IN": ("यूट्यूबवर व्हिडिओ उघडत आहे.", "यूट्यूबवर शोध उघडत आहे."),
-                        "hi-IN": ("यूट्यूब पर वीडियो खोल रहा हूँ।", "यूट्यूब पर खोज खोल रहा हूँ।"),
-                        "en-IN": ("Opening the video on YouTube.", "Opening YouTube search results."),
-                    }
-                    index = 0 if resolved else 1
-                    say(replies[speaker.language][index] + " " + p[1],
-                        replies[language][index] + " " + query + ". " + display[1])
-                except (OSError, RuntimeError, ValueError):
-                    say(p[5], display[5])
+                if browser.submit(action, query, events, stop):
+                    put("task", "YouTube request submitted: " + query)
+                else:
+                    put("task", "Browser task queue is full.")
                 continue
             if command and command[0] == "open":
                 name = resolve_app(command[1], apps)
@@ -173,6 +181,10 @@ def run_session(events, stop, language, discover, web_apps):
                 try:
                     if stop.is_set():
                         break
+                    if name.casefold() == "youtube":
+                        if not browser.submit("open", "https://www.youtube.com/", events, stop):
+                            put("task", "Browser task queue is full.")
+                        continue
                     launch(*apps[name])
                     say(p[4] + " " + name + ". " + p[1],
                         display[4] + " " + name + ". " + display[1])
