@@ -12,6 +12,7 @@ from browser_control import browser_intent
 from brain import ai_intent
 from windows_control import windows_action, execute
 from natural_search import search_intent, clean, search_category, google_url
+from pc_control import pc_intent
 
 PHRASES = {
     "mr-IN": ("नमस्कार सर. मी जार्विस. तुमच्यासाठी काय करू?",
@@ -96,7 +97,7 @@ def launch(kind, target):
     else:
         raise ValueError("Unknown app target")
 
-def run_session(events, stop, language, discover, web_apps, browser, brain):
+def run_session(events, stop, language, discover, web_apps, browser, brain, pc):
     def put(kind, value):
         events.put((kind, value))
     try:
@@ -153,8 +154,11 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
         while not stop.is_set():
             try:
                 response = spoken_answers.get_nowait()
-                plan_waiting = False
-                say(response)
+                if not isinstance(response, tuple):
+                    plan_waiting = False
+                    say(response)
+                else:
+                    say(response[1])
             except queue.Empty:
                 pass
             try:
@@ -237,6 +241,14 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             if pending_search and clean(words) in ('cancel', 'never mind', 'रद्द कर', 'रद्द करो', 'नको'):
                 pending_search = False
                 say(p[4], display[4])
+                continue
+            desktop_action = pc_intent(words)
+            if desktop_action:
+                action, value = desktop_action
+                if pc.submit(action, value, events, stop, spoken_answers):
+                    put("task", "PC request: " + action.replace("_", " "))
+                else:
+                    put("task", "PC task queue is full.")
                 continue
             category = search_category(words)
             if category is not None:
