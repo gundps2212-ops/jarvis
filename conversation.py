@@ -6,6 +6,7 @@ import subprocess
 import webbrowser
 from urllib.parse import urlencode
 from voice import parse_command, resolve_app, NAMES
+from media import media_intent, search_url, video_url
 
 PHRASES = {
     "mr-IN": ("नमस्कार सर. मी जार्विस. तुमच्यासाठी काय करू?",
@@ -144,6 +145,26 @@ def run_session(events, stop, language, discover, web_apps):
             if command and command[0] == "stop":
                 say(p[6], display[6])
                 break
+            media = media_intent(words)
+            if media:
+                action, query = media
+                put("status", "SEARCHING YOUTUBE")
+                try:
+                    url, resolved = video_url(query) if action == "play" else (search_url(query), False)
+                    if stop.is_set():
+                        break
+                    launch("web", url)
+                    replies = {
+                        "mr-IN": ("यूट्यूबवर व्हिडिओ उघडत आहे.", "यूट्यूबवर शोध उघडत आहे."),
+                        "hi-IN": ("यूट्यूब पर वीडियो खोल रहा हूँ।", "यूट्यूब पर खोज खोल रहा हूँ।"),
+                        "en-IN": ("Opening the video on YouTube.", "Opening YouTube search results."),
+                    }
+                    index = 0 if resolved else 1
+                    say(replies[speaker.language][index] + " " + p[1],
+                        replies[language][index] + " " + query + ". " + display[1])
+                except (OSError, RuntimeError, ValueError):
+                    say(p[5], display[5])
+                continue
             if command and command[0] == "open":
                 name = resolve_app(command[1], apps)
                 if not name:
