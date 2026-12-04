@@ -91,7 +91,7 @@ class BrowserWorker:
                         # Click only the site's own visible Skip button. Never bypass unskippable ads.
                         buttons = page.locator("button.ytp-ad-skip-button, button.ytp-ad-skip-button-modern, button.ytp-skip-ad-button")
                         candidates = [buttons.nth(i) for i in range(min(buttons.count(), 10))]
-                        candidates += [page.get_by_role("button", name=re.compile(r"^(?:skip ad|skip ads|skip|जाहिरात वगळा|विज्ञापन छोड़ें)$", re.I)).first]
+                        candidates += [page.get_by_role("button", name=re.compile(r"^(?:skip ad|skip ads|जाहिरात वगळा|विज्ञापन छोड़ें)$", re.I)).first]
                         clicked = False
                         for button in candidates:
                             if button.is_visible() and button.is_enabled():
