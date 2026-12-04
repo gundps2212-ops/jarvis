@@ -149,9 +149,9 @@ def execute_pc(action, value, cancel, expected_hwnd=None):
                 continue
         return ("Active window: " + w.window_text() + "\n" + "\n".join(elements[:40]))[:3500]
     if action in ("shutdown", "restart", "cancel_shutdown"):
-        args = {"shutdown":["/s","/t","60"], "restart":["/r","/t","60"], "cancel_shutdown":["/a"]}[action]
+        args = {"shutdown":["/s","/t","0"], "restart":["/r","/t","0"], "cancel_shutdown":["/a"]}[action]
         subprocess.run(["shutdown.exe", *args], check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
-        return "Shutdown cancelled." if action == "cancel_shutdown" else "Scheduled in 60 seconds. Say cancel shutdown to abort."
+        return "Shutdown cancelled." if action == "cancel_shutdown" else "Windows power action requested without forced app closure."
     if action == "lock":
         import ctypes
         if not ctypes.windll.user32.LockWorkStation():
