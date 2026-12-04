@@ -76,6 +76,7 @@ class Jarvis(tk.Tk):
         self.pc = PCWorker()
         self.advanced = AdvancedWorker()
         self.advanced_cancel = threading.Event()
+        self.vision_speech = queue.Queue()
         self.project_root = None
         self.project_file = None
         self.project_label = tk.StringVar(value='No project file selected')
@@ -194,7 +195,7 @@ class Jarvis(tk.Tk):
         self.stop = threading.Event()
         self.events = queue.Queue()
         self.worker = threading.Thread(target=run_session,
-            args=(self.events, self.stop, self.language.get(), discover, WEB, self.browser, self.brain, self.pc),
+            args=(self.events, self.stop, self.language.get(), discover, WEB, self.browser, self.brain, self.pc, self.vision_speech),
             daemon=True)
         self.worker.start()
 
@@ -310,11 +311,12 @@ class Jarvis(tk.Tk):
         if not file:
             return
         try:
-            relative = str(Path(file).resolve().relative_to(Path(root).resolve()))
+            relative = str(Path(file).absolute().relative_to(Path(root).absolute()))
             checked_file(root, relative)
         except (OSError, ValueError) as exc:
             messagebox.showerror("Project", str(exc))
             return
+        self.advanced_cancel.set()
         self.project_root, self.project_file = root, relative
         self.project_label.set("Project: " + Path(root).name + " / " + relative)
         self.edit_preview = None
@@ -379,15 +381,21 @@ class Jarvis(tk.Tk):
                 if isinstance(item, tuple) and item[0] == "model_status":
                     self.model_status.set(item[1])
                 elif isinstance(item, tuple) and item[0] == "vision_result":
-                    if not self.advanced_cancel.is_set():
-                        self.pc_result = item[1]
+                    token, result = item[1]
+                    if token is self.advanced_cancel and not token.is_set():
+                        self.pc_result = result
                         self.task.set("Visual analysis complete • View PC result")
                         self.view_pc_result()
+                        if self.worker and self.worker.is_alive() and not self.stop.is_set():
+                            self.vision_speech.put((self.stop, result[:500]))
                 elif isinstance(item, tuple) and item[0] == "edit_preview":
-                    if not self.advanced_cancel.is_set():
-                        self.show_edit(item[1])
+                    token, result = item[1]
+                    if token is self.advanced_cancel and not token.is_set():
+                        self.show_edit(result)
                 elif isinstance(item, tuple) and item[0] == "advanced_error":
-                    self.task.set(item[1])
+                    token, result = item[1]
+                    if token is self.advanced_cancel and not token.is_set():
+                        self.task.set(result)
                 else:
                     self.task.set(item)
         except queue.Empty:
