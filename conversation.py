@@ -11,7 +11,7 @@ from media import media_intent
 from browser_control import browser_intent
 from brain import ai_intent
 from windows_control import windows_action, execute
-from natural_search import search_intent, clean
+from natural_search import search_intent, clean, search_category, google_url
 
 PHRASES = {
     "mr-IN": ("नमस्कार सर. मी जार्विस. तुमच्यासाठी काय करू?",
@@ -131,6 +131,8 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             recognizer.adjust_for_ambient_noise(source, duration=0.7)
         spoken_answers = queue.Queue()
         pending_search = False
+        last_google_query = None
+        pending_category = 'all'
         def submit_ai(prompt):
             if brain.submit(prompt, speaker.language, events, stop, spoken_answers):
                 put("task", "AI request submitted. You can keep giving commands.")
@@ -161,7 +163,7 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 else:
                     words = recognizer.recognize_google(audio, language=language)
             except sr.UnknownValueError:
-                say(p[2], display[2])
+                # Ignore unintelligible background noise; don't overwrite successful replies.
                 continue
             except sr.RequestError as exc:
                 put("reply", "Speech recognition unavailable. Check Internet and press Resume.")
@@ -180,10 +182,29 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 pending_search = False
                 say(p[4], display[4])
                 continue
+            category = search_category(words)
+            if category is not None:
+                pending_search = False
+                if not last_google_query:
+                    pending_search = True
+                    pending_category = category
+                    prompts = {"mr-IN": "काय शोधू?", "hi-IN": "क्या खोजूँ?", "en-IN": "What should I search for?"}
+                    say(prompts[speaker.language], prompts[language])
+                else:
+                    try:
+                        if not stop.is_set():
+                            launch("web", google_url(last_google_query, category))
+                            put("task", "Google " + category + ": " + last_google_query)
+                            say(p[4], display[4])
+                    except (OSError, RuntimeError):
+                        say(p[5], display[5])
+                continue
             search = search_intent(words)
             if pending_search and search is None and not command and not browser_intent(words) and not windows_action(words):
                 search = clean(words)
+            selected_category = pending_category if pending_search else 'all'
             pending_search = False
+            pending_category = 'all'
             if search is not None:
                 if not search:
                     pending_search = True
@@ -192,7 +213,8 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 else:
                     try:
                         if not stop.is_set():
-                            launch("web", "https://www.google.com/search?" + urlencode({"q": search}))
+                            launch("web", google_url(search, selected_category))
+                            last_google_query = search
                             put("task", "Google search: " + search)
                             say(p[4] + " " + p[1], display[4] + " " + search + ". " + display[1])
                     except (OSError, RuntimeError):
