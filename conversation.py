@@ -9,6 +9,7 @@ from voice import parse_command, resolve_app, NAMES
 from media import media_intent
 from browser_control import browser_intent
 from brain import ai_intent
+from windows_control import windows_action, execute
 
 PHRASES = {
     "mr-IN": ("नमस्कार सर. मी जार्विस. तुमच्यासाठी काय करू?",
@@ -160,6 +161,15 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             if command and command[0] == "stop":
                 say(p[6], display[6])
                 break
+            win = windows_action(words)
+            if win:
+                try:
+                    if not stop.is_set():
+                        execute(win)
+                        say(p[4], display[4])
+                except (OSError, RuntimeError, ValueError):
+                    say(p[5], display[5])
+                continue
             control = browser_intent(words)
             if control:
                 if browser.submit(control, "", events, stop):
