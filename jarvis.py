@@ -307,7 +307,7 @@ class Jarvis(tk.Tk):
                         try:
                             decision.append(messagebox.askyesno("JARVIS | Confirm PC action",
                                 "Allow this action on the original target window?\n\n" + action.replace("_", " ") + " " + target +
-                                "\n\nOnly approve if the intended window and action are correct."))
+                                "\n\nOnly approve if the intended window and action are correct. Save your work before shutdown or restart."))
                         finally:
                             accepted.set()
                     elif kind == "open_answer":
