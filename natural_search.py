@@ -22,7 +22,7 @@ def search_intent(words):
     if re.fullmatch(r"(?:search|सर्च|शोध|खोज|सर्च कर|सर्च करा|सर्च करो|google search|गूगल सर्च)", s):
         return ""
     patterns = (
-        r"search\s+(?:google\s+for\s+|for\s+)?(.+?)(?:\s+on google)?",
+        r"search\s+(?:on\s+google\s+(?:for\s+)?|google\s+for\s+|for\s+)?(.+?)(?:\s+on google)?",
         GOOGLE + r"\s+(?:वर\s+|पर\s+|पे\s+)?"+SEARCH+r"\s+(.+)",
         GOOGLE + r"\s+(?:वर\s+|पर\s+|पे\s+)?(.+?)\s+"+SEARCH+r"(?:\s+कर| करा| करो)?",
         SEARCH+r"\s+(.+)",
