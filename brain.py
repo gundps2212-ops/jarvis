@@ -11,7 +11,7 @@ from voice import WAKE
 
 def ai_intent(words):
     s = re.sub(r"^" + WAKE + r"\s+", "", words.strip(), flags=re.I)
-    match = re.match(r"^(?:ask ai|ask jarvis|write code|generate code|create code|coding|explain|कोड लिही|कोड बनव|कोड तयार कर|समजावून सांग|ए आय|आस्क ए आय|राइट कोड|राईट कोड)\b\s*(.*)", s, re.I)
+    match = re.match(r"^(?:ask ai|ask jarvis|write code|generate code|create code|coding|explain|कोड लिही|कोड बनव|कोड तयार कर|समजावून सांग|ए आय|आस्क ए आय|राइट कोड|राईट कोड)(?:\s+|$)(.*)", s, re.I)
     return s if match else None
 
 class BrainWorker:
