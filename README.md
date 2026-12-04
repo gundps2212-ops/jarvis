@@ -24,3 +24,6 @@ Install separately from https://github.com/tbckdev/PersonalJarvis following upst
 
 ## Third-party credits
 MIT-licensed `local_stt.py` and keyboard helpers in `windows_control.py` are adapted from https://github.com/Theycallmeinsane/jarvis at f23879c35472bfdbb8fc49ecb7333ee0539d8980; see licenses/Theycallmeinsane-Jarvis-MIT.txt. PersonalJarvis (Apache-2.0) is a separate optional application accessed via its documented CLI, not vendored. See https://github.com/tbckdev/PersonalJarvis/blob/main/docs/jarvis-cli.md. Windows runtime and model downloads remain untested in this environment.
+
+## Natural-language search and questions
+Say `search artificial intelligence`, `सर्च एआय`, `गूगल पर एआय सर्च करो`, or just `search` followed by a topic when asked. Google search does not need Ollama. Ordinary questions such as `What is AI?` automatically go to local Ollama; replies are spoken in the installed TTS language and full answers saved. If Ollama is unavailable JARVIS explains this instead of silently failing. Run `py -3.11 -m unittest test_natural_search` to check the search parser. Windows end-to-end testing remains pending.
