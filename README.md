@@ -27,3 +27,6 @@ MIT-licensed `local_stt.py` and keyboard helpers in `windows_control.py` are ada
 
 ## Natural-language search and questions
 Say `search artificial intelligence`, `सर्च एआय`, `गूगल पर एआय सर्च करो`, or just `search` followed by a topic when asked. Google search does not need Ollama. Ordinary questions such as `What is AI?` automatically go to local Ollama; replies are spoken in the installed TTS language and full answers saved. If Ollama is unavailable JARVIS explains this instead of silently failing. Run `py -3.11 -m unittest test_natural_search` to check the search parser. Windows end-to-end testing remains pending.
+
+## Search context and result categories
+After a Google search, say `Go to Images tab`, `गो टू इमेज तब`, `go to videos tab`, `open news tab`, or `go to all results`. The previous query is remembered for the current listening session. The requested Google result category opens via its URL in the default browser (possibly a new tab), not by clicking the existing browser UI. Without a prior search, Jarvis asks for a topic. Background speech recognition failures no longer overwrite the last reply. Run `py -3.11 -m unittest test_search_context` for parser tests. Direct control of arbitrary existing browser tabs remains unsupported.
