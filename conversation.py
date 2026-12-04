@@ -176,6 +176,10 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             if command and command[0] == "stop":
                 say(p[6], display[6])
                 break
+            if pending_search and clean(words) in ('cancel', 'never mind', 'रद्द कर', 'रद्द करो', 'नको'):
+                pending_search = False
+                say(p[4], display[4])
+                continue
             search = search_intent(words)
             if pending_search and search is None and not command and not browser_intent(words) and not windows_action(words):
                 search = clean(words)
