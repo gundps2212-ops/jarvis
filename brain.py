@@ -1,0 +1,63 @@
+"""Optional local AI: answers and code drafts, never executes generated code."""
+import json
+import os
+import queue
+import re
+import threading
+from datetime import datetime
+from pathlib import Path
+from urllib.request import Request, urlopen
+from voice import WAKE
+
+def ai_intent(words):
+    s = re.sub(r"^" + WAKE + r"\s+", "", words.strip(), flags=re.I)
+    match = re.match(r"^(?:ask ai|ask jarvis|write code|generate code|create code|coding|explain|कोड लिही|कोड बनव|कोड तयार कर|समजावून सांग|ए आय|आस्क ए आय|राइट कोड|राईट कोड)\b\s*(.*)", s, re.I)
+    return s if match else None
+
+class BrainWorker:
+    def __init__(self):
+        self.jobs = queue.Queue(maxsize=3)
+        self.thread = None
+        self.history = []
+
+    def submit(self, prompt, language, events, cancel):
+        try:
+            self.jobs.put_nowait((prompt, language, events, cancel))
+        except queue.Full:
+            return False
+        if not self.thread or not self.thread.is_alive():
+            self.thread = threading.Thread(target=self.run, daemon=True)
+            self.thread.start()
+        return True
+
+    def run(self):
+        while True:
+            try:
+                prompt, language, events, cancel = self.jobs.get(timeout=5)
+            except queue.Empty:
+                return
+            if cancel.is_set():
+                continue
+            try:
+                lang = {"mr-IN":"Marathi", "hi-IN":"Hindi", "en-IN":"English"}[language]
+                system = {"role":"system","content":f"Be a helpful personal coding and research assistant. Answer in {lang} unless the user requests otherwise. Clearly distinguish uncertainty. You cannot browse or control the computer. Provide code drafts only; never claim execution."}
+                model = os.environ.get("JARVIS_MODEL", "qwen2.5-coder:1.5b")
+                messages = [system] + self.history[-4:] + [{"role":"user","content":prompt}]
+                req = Request("http://127.0.0.1:11434/api/chat",
+                              data=json.dumps({"model":model,"messages":messages,"stream":False,"options":{"num_ctx":2048,"num_predict":1024}}).encode(),
+                              headers={"Content-Type":"application/json"})
+                with urlopen(req, timeout=180) as response:
+                    answer = json.load(response)["message"]["content"]
+                if cancel.is_set():
+                    continue
+                root = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "JarvisAI" / "answers"
+                root.mkdir(parents=True, exist_ok=True)
+                path = root / ("answer_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f") + ".md")
+                path.write_text("# Request\n\n" + prompt + "\n\n# AI draft\n\n" + answer, encoding="utf-8")
+                self.history += [{"role":"user","content":prompt},{"role":"assistant","content":answer}]
+                self.history = self.history[-4:]
+                events.put(("answer", (str(path), answer)))
+                events.put(("task", "AI answer ready. Use Open latest answer."))
+            except Exception as exc:
+                if not cancel.is_set():
+                    events.put(("task", "AI unavailable. Start Ollama and pull qwen2.5-coder:1.5b. " + str(exc)[:100]))
