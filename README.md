@@ -1,5 +1,7 @@
-# JARVIS AI – Windows App Launcher
+# JARVIS AI – Windows voice app launcher
 
-Prototype for Windows 10/11 and Python 3.11 with Tkinter. Run `run_windows.bat` or `py -3.11 jarvis.py`. No pip packages or API keys required.
+Windows 10/11, Python 3.11. Run `setup_windows.bat` once, then `run_windows.bat`. Or run `py -3.11 -m pip install -r requirements.txt` then `py -3.11 jarvis.py`.
 
-Search by app name, type `Open Excel` or `Show all apps`, or double-click an app. Confirm each launch. Refresh discovers Start menu shortcuts and Get-StartApps entries. Portable apps without registered shortcuts may not be detected. Web shortcuts open in your default browser; sign in yourself. No account access, voice, AI model, 3D UI or messaging integration yet. Windows runtime testing is pending.
+Choose mr-IN (Marathi), hi-IN (Hindi), or en-IN (English). Speak once accepts a single spoken command. Hey JARVIS mode listens until stopped and requires the wake phrase and command in the same utterance, e.g. `Hey Jarvis open YouTube`. Stop mic disables listening. Voice launches unambiguous known apps without a click. Typed commands retain confirmation.
+
+Online speech recognition sends audio to Google while the microphone is active, including speech without a wake phrase. Explicit opt-in required. No speaker verification; anyone nearby may issue a command. Internet and microphone permissions required. No arbitrary shell commands. Apps discovered through Start Menu or Get-StartApps; portable apps may not appear. Web shortcuts require independent sign-in. No AI brain, speech replies, account integration or 3D UI yet. Windows runtime testing pending.
