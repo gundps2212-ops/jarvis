@@ -39,3 +39,37 @@ def search_intent(words):
                 return ""
             return q[:500]
     return None
+
+
+# Google result categories. Use a fixed URL and the previous query, not screen coordinates.
+CATEGORIES = {
+    "images": ("image", "images", "इमेज", "इमेजेस", "इमेजिस", "फोटो", "चित्र", "तस्वीर"),
+    "videos": ("video", "videos", "वीडियो", "व्हिडिओ", "विडिओ", "वीडियोज"),
+    "news": ("news", "न्यूज", "न्यूज़", "बातम्या", "समाचार"),
+    "shopping": ("shopping", "शॉपिंग"),
+    "all": ("all", "all results", "ऑल", "सभी", "सर्व"),
+}
+FILTERS = {"images": "isch", "videos": "vid", "news": "nws", "shopping": "shop"}
+
+def search_category(words):
+    s = clean(words)
+    for category, variants in CATEGORIES.items():
+        target = "(?:" + "|".join(re.escape(v) for v in variants) + ")"
+        tab = r"(?:tab|tabs|टॅब|टैब|टब|तब|टेब)"
+        prefix = r"(?:go to|switch to|open|show|click|select|गो टू|गो टु|गो टु द|गो टू द|ओपन|शो|क्लिक|स्विच टू)"
+        suffix = r"(?:open kar|ओपन कर|ओपन करो|उघड|उघडा|खोलो|खोल दो|दाखव|दिखाओ|वर जा|पर जाओ|में जाओ)"
+        patterns = (
+            prefix + r"\s+(?:the\s+)?" + target + r"(?:\s+" + tab + r")?",
+            target + r"(?:\s+" + tab + r")?\s+" + suffix,
+            target + r"\s+" + tab,
+        )
+        if any(re.fullmatch(pattern, s) for pattern in patterns):
+            return category
+    return None
+
+def google_url(query, category="all"):
+    from urllib.parse import urlencode
+    params = {"q": query}
+    if category in FILTERS:
+        params["tbm"] = FILTERS[category]
+    return "https://www.google.com/search?" + urlencode(params)
