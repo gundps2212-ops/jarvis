@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from datetime import datetime
 from natural_search import clean
+from voice import WAKE
 
 SIMPLE = {
     "system status": "status", "computer status": "status", "check system": "status",
@@ -36,7 +37,7 @@ def pc_intent(words):
     if s in SIMPLE:
         return SIMPLE[s], ""
     # Preserve typed text and filenames rather than lowercasing their content.
-    raw = words.strip()
+    raw = re.sub(r"^" + WAKE + r"\s+", "", words.strip(), flags=re.I)
     if re.search(r"(?:^|\s)(?:don't|do not|never|नको|मत|नहीं)(?:\s|$)", s):
         return None
     m = re.fullmatch(r"(?:find file|search file|फाइल शोध|फाइल ढूंढो)\s+(.+)", s)
@@ -45,9 +46,10 @@ def pc_intent(words):
     m = re.fullmatch(r"(?:switch to window|focus window)\s+(.+)", s)
     if m:
         return "focus", m[1][:120]
-    m = re.fullmatch(r"(?:press|press keys)\s+(.+)", s)
+    m = re.fullmatch(r"(?:press keys|press)\s+(.+)", s)
     if m:
-        key = m[1].replace("control", "ctrl").replace(" plus ", "+").replace(" ", "")
+        key = m[1].replace("control", "ctrl").replace(" plus ", "+")
+        key = re.sub(r"^(ctrl|alt)\s+([a-z]+)$", r"\1+\2", key).replace(" ", "")
         if key in KEYS:
             return "keys", key
     m = re.match(r"^(?:type text|type|टाइप कर|टाइप करो)\s+(.+)$", raw, re.I)
