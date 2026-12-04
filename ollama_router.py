@@ -39,7 +39,8 @@ SAFE_SIMPLE = {"skip the ad", "pause video", "resume video", "mute video", "unmu
                "open wifi settings", "open bluetooth settings", "open display settings",
                "go to images tab", "go to videos tab", "go to news tab", "go to all results",
                "scroll down", "scroll up", "go back", "reload page", "open first result",
-               "open second result", "open third result"}
+               "open second result", "open third result", "system status", "read screen",
+               "list windows", "open downloads", "open documents", "minimize window", "maximize window"}
 
 def validated_plan(value, apps):
     if not isinstance(value, dict):
