@@ -63,7 +63,7 @@ def plan_prompt(apps, language):
         "Return JSON only: {\"action\":\"answer|open_app|search|play|control\",\"target\":\"...\"}. "
         "For questions, conversation, coding or unclear requests use answer with helpful concise text in " + language + ". "
         "Use an action only when the user explicitly requests it, never for hypothetical, negated or quoted commands. "
-        "For open_app choose an exact name from this list: " + json.dumps(list(apps)[:120], ensure_ascii=False) + ". "
+        "For open_app choose an exact name from this list: " + json.dumps(list(apps)[:60], ensure_ascii=False) + ". "
         "For search use a Google query, for play use a YouTube song/video query. "
         "For control use exactly one of: " + ", ".join(sorted(SAFE_SIMPLE)) + ". "
         "Do not produce shell commands, URLs, file deletion or code execution actions. "
