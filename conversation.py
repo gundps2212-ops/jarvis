@@ -5,7 +5,7 @@ import re
 import subprocess
 import webbrowser
 from urllib.parse import urlencode
-from voice import parse_command, resolve_app
+from voice import parse_command, resolve_app, NAMES
 
 PHRASES = {
     "mr-IN": ("नमस्कार सर. मी जार्विस. तुमच्यासाठी काय करू?",
@@ -40,7 +40,7 @@ SMALL_REPLIES = {
 
 def small_talk_intent(words):
     text = " ".join(re.sub(r"[,.!?।]+", " ", words.casefold()).split())
-    names = r"(?:jarvis|जार्विस|जारविस|जर्विस|जार्वीस|जार्व्हिस)"
+    names = NAMES
     text = re.sub(r"^" + names + r"\s+", "", text)
     text = re.sub(r"\s+" + names + r"$", "", text)
     if re.fullmatch(names, text):
