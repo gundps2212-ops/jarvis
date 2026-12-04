@@ -4,6 +4,7 @@ import threading
 from conversation import run_session
 from browser_control import BrowserWorker
 from brain import BrainWorker
+from personal_bridge import open_workspace, personal_status
 import json
 import subprocess
 import webbrowser
@@ -59,9 +60,10 @@ class Jarvis(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("JARVIS | Personal AI")
-        self.geometry("800x700")
+        self.geometry("800x760")
         self.configure(bg="#06131e")
         self.events = queue.Queue()
+        self.integration_events = queue.Queue()
         self.stop = threading.Event()
         self.worker = None
         self.browser = BrowserWorker()
@@ -74,10 +76,14 @@ class Jarvis(tk.Tk):
         self.heard = tk.StringVar(value="")
         self.reply = tk.StringVar(value="Hello sir. What can I do for you?")
         self.config_path = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "JarvisAI" / "settings.json"
+        self.local_mode = os.environ.get("JARVIS_STT", "").lower() == "local"
+        self.consent_key = "local_mic_consent" if self.local_mode else "online_mic_consent"
+        self.settings = {}
         self.consent = False
         try:
             settings = json.loads(self.config_path.read_text(encoding="utf-8"))
-            self.consent = settings.get("online_mic_consent") is True
+            self.settings = settings if isinstance(settings, dict) else {}
+            self.consent = self.settings.get(self.consent_key) is True
             if settings.get("language") in ("mr-IN", "hi-IN", "en-IN"):
                 self.language.set(settings["language"])
         except (OSError, ValueError, AttributeError):
@@ -113,6 +119,10 @@ class Jarvis(tk.Tk):
         entry.pack(pady=4)
         entry.bind("<Return>", lambda event: self.ask_ai())
         ttk.Button(self, text="Ask local AI", command=self.ask_ai).pack()
+        integrations = tk.Frame(self, bg="#06131e")
+        integrations.pack(pady=4)
+        ttk.Button(integrations, text="Open PersonalJarvis workspace", command=self.open_personal).pack(side="left", padx=4)
+        ttk.Button(integrations, text="Check PersonalJarvis", command=self.check_personal).pack(side="left", padx=4)
         self.protocol("WM_DELETE_WINDOW", self.close_window)
         self.after(60, self.animate)
         self.after(100, self.poll)
@@ -122,7 +132,7 @@ class Jarvis(tk.Tk):
         try:
             self.config_path.parent.mkdir(parents=True, exist_ok=True)
             self.config_path.write_text(json.dumps({
-                "online_mic_consent": self.consent, "language": self.language.get()
+                **self.settings, self.consent_key: self.consent, "language": self.language.get()
             }), encoding="utf-8")
         except OSError:
             pass
@@ -140,10 +150,12 @@ class Jarvis(tk.Tk):
         if self.worker and self.worker.is_alive():
             return
         if not self.consent:
+            notice = ("Allow local microphone recognition? The initial Whisper model download requires Internet. "
+                      "Audio is processed locally." if self.local_mode else
+                      "Allow automatic online voice listening whenever JARVIS opens? "
+                      "Microphone audio is sent to Google's speech recognition service.")
             self.consent = messagebox.askyesno("JARVIS microphone permission",
-                "Allow automatic online voice listening whenever JARVIS opens? "
-                "Microphone audio is sent to Google's speech recognition service. "
-                "Anyone nearby can issue commands. Pause or revoke anytime.")
+                notice + " Anyone nearby can issue commands. Pause or revoke anytime.")
             if not self.consent:
                 self.status.set("MICROPHONE OFF")
                 return
@@ -164,6 +176,24 @@ class Jarvis(tk.Tk):
         self.pause()
         self.consent = False
         self.save()
+
+    def open_personal(self):
+        if not messagebox.askyesno("Separate coding workspace", "Open PersonalJarvis? JARVIS microphone will be paused to avoid overlap."):
+            return
+        self.pause()
+        try:
+            open_workspace()
+        except (OSError, RuntimeError) as exc:
+            self.task.set(str(exc))
+
+    def check_personal(self):
+        def check():
+            try:
+                result = personal_status()
+            except Exception as exc:
+                result = str(exc)
+            self.integration_events.put(result)
+        threading.Thread(target=check, daemon=True).start()
 
     def ask_ai(self):
         prompt = self.prompt.get().strip()
@@ -190,6 +220,11 @@ class Jarvis(tk.Tk):
         self.destroy()
 
     def poll(self):
+        try:
+            while True:
+                self.task.set(self.integration_events.get_nowait())
+        except queue.Empty:
+            pass
         try:
             while True:
                 kind, value = self.events.get_nowait()
