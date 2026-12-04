@@ -1,4 +1,4 @@
-# JARVIS AI v0.5 – Windows desktop assistant
+# JARVIS AI v0.6 – Open-source integration
 Windows 10/11, Python 3.11, Microsoft Edge installed. Run setup_windows.bat or `py -3.11 -m pip install -r requirements.txt`. Start with `py -3.11 jarvis.py`.
 
 ## Startup
@@ -12,3 +12,15 @@ Install Ollama for Windows from https://ollama.com/download/windows and start it
 
 ## Privacy and limits
 Speech recognition uses Google online; microphone consent is required and anyone nearby may issue commands. Speech output uses Windows installed voices with English fallback. Microphone stops capturing during speech output. Pause cancels pending jobs where possible, but in-flight requests may finish. Browser profile is separate. No speaker verification, arbitrary shell execution, or automatic code execution. Windows runtime testing pending. Parser tests: `py -3.11 -m unittest test_voice test_media test_controls`.
+
+## Optional offline voice
+Install `py -3.11 -m pip install -r requirements_offline.txt` and run `run_offline.bat`. First launch downloads multilingual Whisper base; later speech transcription is local. CPU int8 is selected for modest hardware. Local and online mic consent are separate. No automatic Google fallback. Normal `jarvis.py` and the existing startup entry still use online recognition unless JARVIS_STT=local is configured in the launch environment. Browser searches still use the internet. Recognition accuracy and latency need testing on your device.
+
+## Windows actions
+Say `volume up`, `volume down`, `mute system` (toggle), `show desktop`, `switch window`, `open wifi settings`, `open bluetooth settings`, or `open display settings`. Only explicit allowlisted actions are enabled.
+
+## PersonalJarvis workspace (optional)
+Install separately from https://github.com/tbckdev/PersonalJarvis following upstream instructions; its CLI must be on PATH. Click Check PersonalJarvis to query status, or Open PersonalJarvis workspace to pause this assistant's microphone and open the separate app. Coding agents and screen automation require configuration in that app; no automatic mission dispatch or agent merge is implemented. On an 8 GB machine avoid running both assistants and multiple models simultaneously. 
+
+## Third-party credits
+MIT-licensed `local_stt.py` and keyboard helpers in `windows_control.py` are adapted from https://github.com/Theycallmeinsane/jarvis at f23879c35472bfdbb8fc49ecb7333ee0539d8980; see licenses/Theycallmeinsane-Jarvis-MIT.txt. PersonalJarvis (Apache-2.0) is a separate optional application accessed via its documented CLI, not vendored. See https://github.com/tbckdev/PersonalJarvis/blob/main/docs/jarvis-cli.md. Windows runtime and model downloads remain untested in this environment.
