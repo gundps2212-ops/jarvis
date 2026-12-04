@@ -4,13 +4,14 @@ import threading
 from conversation import run_session
 from browser_control import BrowserWorker
 from brain import BrainWorker
+from pc_control import PCWorker
 from ollama_router import installed_model
 from personal_bridge import open_workspace, personal_status
 import json
 import subprocess
 import webbrowser
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 
 WEB = {
@@ -69,6 +70,9 @@ class Jarvis(tk.Tk):
         self.worker = None
         self.browser = BrowserWorker()
         self.brain = BrainWorker()
+        self.pc = PCWorker()
+        self.pc_result = ''
+        self.latest_text = ''
         self.latest_answer = None
         self.task = tk.StringVar(value="No active task")
         self.model_status = tk.StringVar(value="Checking local AI...")
@@ -115,7 +119,11 @@ class Jarvis(tk.Tk):
         tk.Label(self, textvariable=self.task, bg="#06131e", fg="#a5e7ec",
                  wraplength=740).pack(pady=6)
         tk.Label(self, textvariable=self.model_status, bg="#06131e", fg="#9ccbd7", wraplength=720).pack(pady=2)
-        ttk.Button(self, text="Open latest answer", command=self.open_answer).pack(pady=4)
+        tools = tk.Frame(self, bg="#06131e")
+        tools.pack(pady=4)
+        ttk.Button(tools, text="Open latest answer", command=self.open_answer).pack(side="left", padx=4)
+        ttk.Button(tools, text="View PC result", command=self.view_pc_result).pack(side="left", padx=4)
+        ttk.Button(tools, text="Save code draft", command=self.save_code).pack(side="left", padx=4)
         tk.Label(self, text="AI / coding request (optional keyboard input)", bg="#06131e", fg="#9ccbd7").pack()
         self.prompt = tk.StringVar()
         entry = ttk.Entry(self, textvariable=self.prompt, width=65)
@@ -167,7 +175,7 @@ class Jarvis(tk.Tk):
         self.stop = threading.Event()
         self.events = queue.Queue()
         self.worker = threading.Thread(target=run_session,
-            args=(self.events, self.stop, self.language.get(), discover, WEB, self.browser, self.brain),
+            args=(self.events, self.stop, self.language.get(), discover, WEB, self.browser, self.brain, self.pc),
             daemon=True)
         self.worker.start()
 
@@ -218,6 +226,35 @@ class Jarvis(tk.Tk):
         else:
             self.task.set("AI queue full.")
 
+    def view_pc_result(self):
+        window = tk.Toplevel(self)
+        window.title("JARVIS | PC result")
+        window.geometry("700x440")
+        output = tk.Text(window, wrap="word")
+        output.pack(fill="both", expand=True)
+        output.insert("1.0", self.pc_result or "No PC result yet.")
+        output.config(state="disabled")
+
+    def save_code(self):
+        import re
+        blocks = re.findall(r"```[^\n]*\n([\s\S]*?)```", self.latest_text)
+        if len(blocks) != 1:
+            messagebox.showinfo("Code draft", "A single fenced code block is required. Open the latest answer to review multiple files.")
+            return
+        path = filedialog.asksaveasfilename(title="Save reviewed code draft", defaultextension=".txt")
+        if not path:
+            return
+        target = Path(path)
+        if target.exists():
+            messagebox.showwarning("Code draft", "Existing files are protected. Choose a new filename.")
+            return
+        try:
+            with target.open("x", encoding="utf-8") as f:
+                f.write(blocks[0])
+            self.task.set("Code draft saved: " + str(target))
+        except OSError as exc:
+            self.task.set(str(exc))
+
     def open_answer(self):
         if self.latest_answer:
             try:
@@ -261,6 +298,18 @@ class Jarvis(tk.Tk):
                         self.model_status.set("Ollama ready • " + value)
                     elif kind == "answer":
                         self.latest_answer = value[0]
+                        self.latest_text = value[1]
+                    elif kind == "pc_result":
+                        self.pc_result = value
+                        self.task.set(value.splitlines()[0][:160] + (" • View PC result" if "\n" in value else ""))
+                    elif kind == "pc_approval":
+                        action, target, accepted, decision = value
+                        try:
+                            decision.append(messagebox.askyesno("JARVIS | Confirm PC action",
+                                "Allow this action on the original target window?\n\n" + action.replace("_", " ") + " " + target +
+                                "\n\nOnly approve if the intended window and action are correct."))
+                        finally:
+                            accepted.set()
                     elif kind == "open_answer":
                         self.open_answer()
         except queue.Empty:
