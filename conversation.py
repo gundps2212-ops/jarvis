@@ -1,6 +1,7 @@
 """Turn-taking voice session: speak, listen, execute, speak again."""
 import datetime
 import os
+import re
 import subprocess
 import webbrowser
 from urllib.parse import urlencode
@@ -23,6 +24,28 @@ PHRASES = {
               "Certainly, sir.", "Sorry, I could not complete that task.",
               "Okay. I will stop listening."),
 }
+
+SMALL_TALK = {
+    "greeting": ("hi", "hey", "hello", "हाय", "हाई", "हॅलो", "हेलो", "हॅय", "हे", "नमस्कार", "नमस्ते", "नमस्कार सर"),
+    "wellbeing": ("how are you", "कसा आहेस", "कसे आहात", "कसा आहे", "तू कसा आहेस", "कैसे हो", "आप कैसे हैं"),
+    "identity": ("who are you", "what is your name", "तू कोण आहेस", "तू कोण आहे", "तुझे नाव काय", "तुझं नाव काय", "तुझं नाव काय आहे", "तुम कौन हो", "तुम्हारा नाम क्या है"),
+    "thanks": ("thanks", "thank you", "थँक्यू", "थँक यू", "धन्यवाद", "शुक्रिया"),
+    "help": ("what can you do", "what can you do for me", "तू काय करू शकतोस", "तू काय करू शकतो", "काय करू शकतोस", "तुम क्या कर सकते हो", "help", "मदत"),
+}
+SMALL_REPLIES = {
+    "mr-IN": {"wellbeing": "मी छान आहे सर.", "identity": "मी जार्विस, तुमचा वैयक्तिक संगणक सहाय्यक आहे.", "thanks": "तुमचे स्वागत आहे सर.", "help": "मी ॲप्स उघडू शकतो, गुगलवर शोध घेऊ शकतो आणि वेळ सांगू शकतो."},
+    "hi-IN": {"wellbeing": "मैं ठीक हूँ सर।", "identity": "मैं जार्विस, आपका निजी कंप्यूटर सहायक हूँ।", "thanks": "आपका स्वागत है सर।", "help": "मैं ऐप खोल सकता हूँ, गूगल पर खोज सकता हूँ और समय बता सकता हूँ।"},
+    "en-IN": {"wellbeing": "I am doing well, sir.", "identity": "I am Jarvis, your personal desktop assistant.", "thanks": "You are welcome, sir.", "help": "I can open apps, search Google and tell you the time."},
+}
+
+def small_talk_intent(words):
+    text = " ".join(re.sub(r"[,.!?।]+", " ", words.casefold()).split())
+    names = r"(?:jarvis|जार्विस|जारविस|जर्विस|जार्वीस|जार्व्हिस)"
+    text = re.sub(r"^" + names + r"\s+", "", text)
+    text = re.sub(r"\s+" + names + r"$", "", text)
+    if re.fullmatch(names, text):
+        return "greeting"
+    return next((key for key, variants in SMALL_TALK.items() if text in variants), None)
 
 class Speaker:
     def __init__(self, language):
@@ -151,8 +174,12 @@ def run_session(events, stop, language, discover, web_apps):
                 except RuntimeError:
                     say(p[5], display[5])
                 continue
-            if normalized in ("hi", "hello", "नमस्कार", "हॅलो", "हेलो"):
+            intent = small_talk_intent(words)
+            if intent == "greeting":
                 say(p[0], display[0])
+            elif intent:
+                say(SMALL_REPLIES[speaker.language][intent] + " " + p[1],
+                    SMALL_REPLIES[language][intent] + " " + display[1])
             else:
                 say(p[2], display[2])
     except Exception as exc:
