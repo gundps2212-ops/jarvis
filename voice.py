@@ -2,9 +2,12 @@
 import re
 import threading
 
-WAKE = r"(?:hey\s+)?(?:jarvis|जार्विस|जारविस|जर्विस|जार्व्हिस|जार्वीस|जारविस्)"
+NAMES = r"(?:jarvis|जार्विस|जारविस|जर्विस|जार्व्हिस|जार्वीस|जारविस्|जर्नी|जार्वी|जार्विज|जार्विस्)"
+GREET = r"(?:hey|hi|hello|हाय|हाई|हे|हॅलो|हेलो)"
+WAKE = rf"(?:{GREET}\s+)?{NAMES}"
+
 ALIASES = {
-    "यूट्यूब": "youtube", "यू ट्यूब": "youtube", "व्हाट्सअॅप": "whatsapp",
+    "यूटूब": "youtube", "युट्यूब": "youtube", "यूट्यूब": "youtube", "यू ट्यूब": "youtube", "व्हाट्सअॅप": "whatsapp",
     "व्हॉट्सअॅप": "whatsapp", "व्हाट्सएप": "whatsapp", "व्हॉट्सअप": "whatsapp",
     "इंस्टाग्राम": "instagram", "जीमेल": "gmail", "गूगल": "google",
     "गुगल": "google", "क्रोम": "chrome", "एक्सेल": "excel",
@@ -12,7 +15,7 @@ ALIASES = {
     "नोटपॅड": "notepad", "वी एस कोड": "vs code", "व्ही एस कोड": "vs code",
     "vs code": "visual studio code", "वीएस कोड": "visual studio code", "स्पॉटिफाय": "spotify",
     "फाइल एक्सप्लोरर": "file explorer", "चॅट जीपीटी": "chatgpt",
-    "गिटहब": "github", "पॉवरपॉइंट": "powerpoint",
+    "गिटहब": "github", "क्रोम ब्राउजर": "chrome", "गूगल क्रोम": "chrome", "व्हाट्सअप": "whatsapp", "पॉवरपॉइंट": "powerpoint",
 }
 
 def parse_command(transcript, require_wake=True):
@@ -23,17 +26,27 @@ def parse_command(transcript, require_wake=True):
         s = s[wake.end():].strip()
     elif require_wake:
         return None
+    # Ignore only recognized polite prefixes/suffixes, never arbitrary text.
+    s = re.sub(r"^(?:please|प्लीज|कृपया)\s+", "", s)
+    s = re.sub(r"\s+(?:please|प्लीज|कृपया|करून दे|करून द्या)$", "", s)
+    if re.search(r"(?:^|\s)(?:not|don't|do not|never|नको|नाही|मत|नहीं)(?:\s|$)", s):
+        return None
     if s in {"show all apps", "all apps", "सगळे अॅप्स दाखव", "सर्व ॲप्स दाखव", "सारे ऐप दिखाओ"}:
         return ("list", "")
     if s in {"stop listening", "ऐकणे बंद कर", "सुनना बंद करो"}:
         return ("stop", "")
     # Explicit positive launch requests only; no shell commands or arbitrary URLs.
-    match = re.fullmatch(r"(?:open|launch|start)\s+(.+)", s)
+    match = re.fullmatch(r"(?:open|launch|start|ओपन कर|ओपन करा|ओपन|ओपेन|उघडा|उघड|खोलो|चालू कर)\s+(.+)", s)
     if not match:
         match = re.fullmatch(r"(.+?)\s+(?:ओपन कर|ओपन करा|चालू कर|चालू करा|उघड|उघडा|खोलो|खोल दो|ओपन करो|चालू करो|open kar|open kara|chalu kar|ughad|open karo)", s)
     if not match:
         return None
     name = match.group(1).strip()
+    name = re.sub(r"\s+(?:करा|कर|karo|kar|खोलो|उघड|उघडा)$", "", name)
+    name = re.sub(r"\s+" + NAMES + r"$", "", name)
+    name = name.strip()
+    if len(name) < 2:
+        return None
     for alias in sorted(ALIASES, key=len, reverse=True):
         if name == alias:
             name = ALIASES[alias]
