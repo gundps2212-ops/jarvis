@@ -210,7 +210,12 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                                 say(p[5], display[5])
                         continue
                     if action == "search":
-                        words = "search Google for " + target
+                        if browser.submit("google", google_url(target), events, stop):
+                            last_google_query = target
+                            put("task", "Google search: " + target)
+                        else:
+                            put("task", "Browser task queue is full.")
+                        continue
                     elif action == "play":
                         if not browser.submit("play", target, events, stop):
                             put("task", "Browser task queue is full.")
