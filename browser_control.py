@@ -5,6 +5,7 @@ import re
 import threading
 from pathlib import Path
 from urllib.parse import urlsplit
+from natural_search import google_url
 from media import video_url, search_url
 from voice import WAKE
 
@@ -14,6 +15,13 @@ def browser_intent(words):
     s = re.sub(r"^(?:please|प्लीज|कृपया)\s+", "", s)
     s = re.sub(r"\s+(?:please|प्लीज|कृपया)$", "", s)
     groups = {
+        "scroll_down": ("scroll down", "स्क्रोल डाउन", "स्क्रॉल डाउन", "खाली स्क्रोल कर", "नीचे स्क्रॉल करो"),
+        "scroll_up": ("scroll up", "स्क्रोल अप", "स्क्रॉल अप", "वर स्क्रोल कर", "ऊपर स्क्रॉल करो"),
+        "back": ("go back", "back page", "गो बॅक", "गो बैक", "मागे जा", "पीछे जाओ"),
+        "reload": ("reload page", "refresh page", "रिफ्रेश पेज"),
+        "result1": ("open first result", "first result open", "पहिली वेबसाइट उघड", "पहला रिजल्ट खोलो"),
+        "result2": ("open second result", "दुसरी वेबसाइट उघड"),
+        "result3": ("open third result", "तिसरी वेबसाइट उघड"),
         "skip": ("skip ad", "skip ads", "skip the ad", "skip the add", "skip the ads", "skip add", "स्किप ऍड", "स्किप द ॲड", "स्किप द अॅड", "स्किप द एड", "स्किप द ॲड्स", "अॅड स्किप कर", "जाहिरात स्किप कर", "एड स्किप कर", "ॲड स्किप कर"),
         "pause": ("pause video", "pause music", "pause youtube", "pause song", "व्हिडिओ थांबव", "गाणं थांबव", "गाणे थांबव", "पॉज व्हिडिओ"),
         "resume": ("resume video", "resume music", "play video", "resume youtube", "गाणं चालू कर", "व्हिडिओ चालू कर", "प्ले व्हिडिओ"),
@@ -48,7 +56,7 @@ class BrowserWorker:
         self.closed.set()
 
     def run(self):
-        pw = context = page = None
+        pw = context = page = google_page = active = None
         try:
             while not self.closed.is_set():
                 try:
@@ -61,7 +69,8 @@ class BrowserWorker:
                     if not cancel.is_set():
                         events.put(("task", message))
                 try:
-                    if action in ("open", "play", "search"):
+                    if action in ("open", "play", "search", "google"):
+                        is_search = action == "google"
                         url = value
                         if action == "play":
                             url, _ = video_url(value)
@@ -69,7 +78,10 @@ class BrowserWorker:
                             url = search_url(value)
                         if cancel.is_set() or self.closed.is_set():
                             continue
-                        if not is_youtube(url):
+                        if is_search:
+                            if urlsplit(url).scheme != "https" or urlsplit(url).hostname != "www.google.com" or urlsplit(url).path != "/search":
+                                raise ValueError("Invalid Google search URL.")
+                        elif not is_youtube(url):
                             raise ValueError("Only YouTube URLs are allowed.")
                         if pw is None:
                             from playwright.sync_api import sync_playwright
@@ -79,10 +91,46 @@ class BrowserWorker:
                             root.mkdir(parents=True, exist_ok=True)
                             context = pw.chromium.launch_persistent_context(str(root), channel="msedge", headless=False, timeout=20000)
                             context.set_default_timeout(2500)
-                        if page is None or page.is_closed():
-                            page = context.pages[0] if context.pages else context.new_page()
-                        page.goto(url, wait_until="domcontentloaded", timeout=15000)
-                        report("YouTube opened in JARVIS browser.")
+                        if is_search:
+                            if google_page is None or google_page.is_closed():
+                                google_page = context.new_page()
+                            active = google_page
+                        else:
+                            if page is None or page.is_closed():
+                                page = context.new_page()
+                            active = page
+                        active.goto(url, wait_until="domcontentloaded", timeout=15000)
+                        active.bring_to_front()
+                        report("Google search opened in JARVIS browser." if is_search else "YouTube opened in JARVIS browser.")
+                        continue
+                    if action in ("scroll_down", "scroll_up", "back", "reload", "result1", "result2", "result3"):
+                        if active is None or active.is_closed():
+                            report("First open a page through JARVIS.")
+                            continue
+                        if cancel.is_set() or self.closed.is_set():
+                            continue
+                        if action.startswith("scroll"):
+                            active.evaluate("(dy) => window.scrollBy(0, dy)", 650 if action == "scroll_down" else -650)
+                        elif action == "back":
+                            active.go_back(wait_until="domcontentloaded", timeout=12000)
+                        elif action == "reload":
+                            active.reload(wait_until="domcontentloaded", timeout=12000)
+                        else:
+                            if active is not google_page or urlsplit(active.url).hostname != "www.google.com" or urlsplit(active.url).path != "/search":
+                                report("Open Google search results through JARVIS first.")
+                                continue
+                            links = active.locator("#search a:has(h3)")
+                            index = int(action[-1]) - 1
+                            visible = [links.nth(i) for i in range(min(links.count(), 30)) if links.nth(i).is_visible()]
+                            if index >= len(visible):
+                                report("That search result is not available.")
+                                continue
+                            href = visible[index].get_attribute("href") or ""
+                            if urlsplit(href).scheme not in ("http", "https"):
+                                report("Could not verify the result URL.")
+                                continue
+                            active.goto(href, wait_until="domcontentloaded", timeout=15000)
+                        report("Browser action completed: " + action)
                         continue
                     if page is None or page.is_closed() or not is_youtube(page.url):
                         report("First open YouTube using JARVIS.")
@@ -121,7 +169,7 @@ class BrowserWorker:
                         try:
                             if not context.pages:
                                 context.close()
-                                context = page = None
+                                context = page = google_page = active = None
                         except Exception:
                             context = page = None
         finally:

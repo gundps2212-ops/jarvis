@@ -1,6 +1,7 @@
 """Turn-taking voice session: speak, listen, execute, speak again."""
 import datetime
 import os
+import queue
 import re
 import subprocess
 import webbrowser
@@ -9,6 +10,9 @@ from voice import parse_command, resolve_app, NAMES
 from media import media_intent
 from browser_control import browser_intent
 from brain import ai_intent
+from windows_control import windows_action, execute
+from natural_search import search_intent, clean, search_category, google_url
+from pc_control import pc_intent
 
 PHRASES = {
     "mr-IN": ("नमस्कार सर. मी जार्विस. तुमच्यासाठी काय करू?",
@@ -93,7 +97,7 @@ def launch(kind, target):
     else:
         raise ValueError("Unknown app target")
 
-def run_session(events, stop, language, discover, web_apps, browser, brain):
+def run_session(events, stop, language, discover, web_apps, browser, brain, pc, vision_speech):
     def put(kind, value):
         events.put((kind, value))
     try:
@@ -110,6 +114,14 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             speaker.say(spoken)
             if speaker.engine is None:
                 put("status", "Speech output unavailable; showing replies as text")
+        local = None
+        if os.environ.get("JARVIS_STT", "").lower() == "local":
+            put("status", "LOADING LOCAL WHISPER")
+            from local_stt import Transcriber, recognize_audio
+            local = Transcriber(model=os.environ.get("JARVIS_WHISPER_MODEL", "base"),
+                                device="cpu", compute_type="int8",
+                                language=language.split("-")[0],
+                                hints="Jarvis, YouTube, Chrome, VS Code, WhatsApp, Python")
         recognizer = sr.Recognizer()
         recognizer.operation_timeout = 10
         apps = {name: ("web", url) for name, url in web_apps.items()}
@@ -118,8 +130,53 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             return
         with sr.Microphone() as source:
             recognizer.adjust_for_ambient_noise(source, duration=0.7)
+        spoken_answers = queue.Queue()
+        planned_actions = queue.Queue()
+        pending_plan = None
+        plan_waiting = False
+        pending_search = False
+        last_google_query = None
+        pending_category = 'all'
+        def submit_ai(prompt, plan=False):
+            nonlocal plan_waiting
+            if plan and plan_waiting:
+                put("task", "An AI action or answer is already being prepared.")
+                return
+            planner = (planned_actions, list(apps)) if plan else None
+            if brain.submit(prompt, speaker.language, events, stop, spoken_answers, planner):
+                if plan:
+                    plan_waiting = True
+                put("task", "AI request submitted. You can keep giving commands.")
+                say("I am working on your question." if speaker.language == "en-IN" else p[4])
+            else:
+                put("task", "AI task queue is full.")
         say(p[0], display[0])
         while not stop.is_set():
+            try:
+                token, visual_reply = vision_speech.get_nowait()
+                if token is stop:
+                    say(visual_reply)
+            except queue.Empty:
+                pass
+            try:
+                response = spoken_answers.get_nowait()
+                if not isinstance(response, tuple):
+                    plan_waiting = False
+                    say(response)
+                else:
+                    say(response[1])
+            except queue.Empty:
+                pass
+            try:
+                proposed = planned_actions.get_nowait()
+                plan_waiting = False
+                pending_plan = proposed
+                action, target = proposed
+                question = {"en-IN": "Should I", "mr-IN": "मी हे करू का", "hi-IN": "क्या मैं यह करूँ"}[speaker.language]
+                say(question + " " + action + " " + target + "?",
+                    "Confirm: " + action + " " + target + " — yes or no")
+            except queue.Empty:
+                pass
             put("status", "LISTENING")
             try:
                 with sr.Microphone() as source:
@@ -130,9 +187,14 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 break
             put("status", "PROCESSING")
             try:
-                words = recognizer.recognize_google(audio, language=language)
+                if local is not None:
+                    words = recognize_audio(local, audio)
+                    if not words:
+                        continue
+                else:
+                    words = recognizer.recognize_google(audio, language=language)
             except sr.UnknownValueError:
-                say(p[2], display[2])
+                # Ignore unintelligible background noise; don't overwrite successful replies.
                 continue
             except sr.RequestError as exc:
                 put("reply", "Speech recognition unavailable. Check Internet and press Resume.")
@@ -141,12 +203,115 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 break
             put("heard", words)
             normalized = words.casefold().strip(" .,!।?")
+            if pending_plan:
+                action, target = pending_plan
+                pending_plan = None
+                if clean(words) in ("yes", "yes do it", "confirm", "हो", "हो कर", "हां", "हाँ", "हा", "येस", "करो", "हां करो"):
+                    if stop.is_set():
+                        break
+                    if action == "open":
+                        if target.casefold() == "youtube":
+                            browser.submit("open", "https://www.youtube.com/", events, stop)
+                        else:
+                            try:
+                                launch(*apps[target])
+                                say(p[4], display[4])
+                            except (OSError, RuntimeError, ValueError):
+                                say(p[5], display[5])
+                        continue
+                    if action == "search":
+                        if browser.submit("google", google_url(target), events, stop):
+                            last_google_query = target
+                            put("task", "Google search: " + target)
+                        else:
+                            put("task", "Browser task queue is full.")
+                        continue
+                    elif action == "play":
+                        if not browser.submit("play", target, events, stop):
+                            put("task", "Browser task queue is full.")
+                        continue
+                    elif action == "control":
+                        words = target
+                    normalized = clean(words)
+                elif clean(words) in ("no", "cancel", "नको", "नाही", "नहीं", "नो", "रद्द कर"):
+                    say(p[4], display[4])
+                    continue
+                else:
+                    put("task", "Previous proposed action cancelled.")
             command = parse_command(words, require_wake=False)
             if normalized in ("stop", "pause", "bye", "बंद कर", "थांब", "बस", "रुको"):
                 command = ("stop", "")
             if command and command[0] == "stop":
                 say(p[6], display[6])
                 break
+            if pending_search and clean(words) in ('cancel', 'never mind', 'रद्द कर', 'रद्द करो', 'नको'):
+                pending_search = False
+                say(p[4], display[4])
+                continue
+            vision_words = clean(words)
+            if vision_words in ("analyze screen", "describe screen", "explain screen", "look at my screen", "explain this error", "स्क्रीन समजावून सांग", "स्क्रीन बघ", "स्क्रीन देखो"):
+                put("vision_request", words)
+                continue
+            if vision_words.startswith(("edit project ", "edit selected file ", "प्रोजेक्ट एडिट कर ", "फाइल एडिट कर ")):
+                put("edit_request", words)
+                continue
+            desktop_action = pc_intent(words)
+            if desktop_action:
+                action, value = desktop_action
+                if pc.submit(action, value, events, stop, spoken_answers):
+                    put("task", "PC request: " + action.replace("_", " "))
+                else:
+                    put("task", "PC task queue is full.")
+                continue
+            category = search_category(words)
+            if category is not None:
+                pending_search = False
+                if not last_google_query:
+                    pending_search = True
+                    pending_category = category
+                    prompts = {"mr-IN": "काय शोधू?", "hi-IN": "क्या खोजूँ?", "en-IN": "What should I search for?"}
+                    say(prompts[speaker.language], prompts[language])
+                else:
+                    try:
+                        if not stop.is_set():
+                            if not browser.submit("google", google_url(last_google_query, category), events, stop):
+                                raise RuntimeError("Browser task queue is full")
+                            put("task", "Google " + category + ": " + last_google_query)
+                            say(p[4], display[4])
+                    except (OSError, RuntimeError):
+                        say(p[5], display[5])
+                continue
+            search = search_intent(words)
+            if pending_search and search is None and not command and not browser_intent(words) and not windows_action(words):
+                search = clean(words)
+            selected_category = pending_category if pending_search else 'all'
+            pending_search = False
+            pending_category = 'all'
+            if search is not None:
+                if not search:
+                    pending_search = True
+                    prompts = {"mr-IN": "काय शोधू?", "hi-IN": "क्या खोजूँ?", "en-IN": "What should I search for?"}
+                    say(prompts[speaker.language], prompts[language])
+                else:
+                    try:
+                        if not stop.is_set():
+                            if not browser.submit("google", google_url(search, selected_category), events, stop):
+                                raise RuntimeError("Browser task queue is full")
+                            last_google_query = search
+                            put("task", "Google search: " + search)
+                            say(p[4] + " " + p[1], display[4] + " " + search + ". " + display[1])
+                    except (OSError, RuntimeError):
+                        say(p[5], display[5])
+                continue
+            win = windows_action(words)
+            if win:
+                try:
+                    if not stop.is_set():
+                        execute(win)
+                        say(p[4], display[4])
+                except (OSError, RuntimeError, ValueError):
+                    say(p[5], display[5])
+                continue
             control = browser_intent(words)
             if control:
                 if browser.submit(control, "", events, stop):
@@ -156,11 +321,7 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 continue
             prompt = ai_intent(words)
             if prompt:
-                if brain.submit(prompt, language, events, stop):
-                    say("AI request submitted." if speaker.language == "en-IN" else p[4],
-                        "AI request submitted. You can keep giving commands.")
-                else:
-                    put("task", "AI task queue is full.")
+                submit_ai(prompt)
                 continue
             if normalized in ("open latest answer", "open answer", "answer open kar", "उत्तर उघड", "आन्सर ओपन कर"):
                 put("open_answer", None)
@@ -176,7 +337,7 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
             if command and command[0] == "open":
                 name = resolve_app(command[1], apps)
                 if not name:
-                    say(p[3], display[3])
+                    submit_ai(words, plan=True)
                     continue
                 try:
                     if stop.is_set():
@@ -195,18 +356,6 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 now = datetime.datetime.now().strftime("%I:%M %p")
                 say(now + ". " + p[1], now + ". " + display[1])
                 continue
-            # Only explicit web search prefixes; search text is encoded as data.
-            search = next((normalized[len(prefix):].strip() for prefix in
-                           ("search google for ", "google search ", "गूगल सर्च ", "गुगल सर्च ")
-                           if normalized.startswith(prefix)), None)
-            if search:
-                try:
-                    if not stop.is_set():
-                        launch("web", "https://www.google.com/search?" + urlencode({"q": search}))
-                        say(p[4] + " " + p[1], display[4] + " " + display[1])
-                except RuntimeError:
-                    say(p[5], display[5])
-                continue
             intent = small_talk_intent(words)
             if intent == "greeting":
                 say(p[0], display[0])
@@ -214,7 +363,8 @@ def run_session(events, stop, language, discover, web_apps, browser, brain):
                 say(SMALL_REPLIES[speaker.language][intent] + " " + p[1],
                     SMALL_REPLIES[language][intent] + " " + display[1])
             else:
-                say(p[2], display[2])
+                # Ollama can answer or propose an allowlisted action; confirmation is required.
+                submit_ai(words, plan=True)
     except Exception as exc:
         put("reply", f"Microphone or setup error: {exc}. Check setup and press Resume.")
     finally:
